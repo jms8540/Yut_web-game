@@ -37,10 +37,10 @@
     svg.innerHTML = '';
     const defs = el('defs', {}, svg);
     const pat = el('pattern', { id: 'dots', width: 24, height: 24, patternUnits: 'userSpaceOnUse' }, defs);
-    el('circle', { cx: 12, cy: 12, r: 1.4, fill: '#d6d6ce' }, pat);
+    el('circle', { cx: 12, cy: 12, r: 1.4, class: 'dot' }, pat);
 
     // 판
-    el('rect', { x: 8, y: 8, width: 624, height: 624, rx: 44, fill: '#ffffff' }, svg);
+    el('rect', { x: 8, y: 8, width: 624, height: 624, rx: 44, class: 'board-bg' }, svg);
     el('rect', { x: 8, y: 8, width: 624, height: 624, rx: 44, fill: 'url(#dots)' }, svg);
 
     // 길

@@ -15,8 +15,12 @@
   let selFrom = null;
   let seenThrow = 0;
   let seenMove = 0;
+  let seenRank = 0;
+  const MEDAL = ['🥇', '🥈', '🥉'];
   let boardBuilt = false;
   let animating = null;
+  let overPlayed = false;
+  let wasMyThrow = false;
 
   // ---------- 공통 ----------
   function show(id) {
@@ -153,6 +157,16 @@
       b.onclick = () => socket.emit('settings', { augment: v });
       ruleSeg.appendChild(b);
     }
+    const finSeg = $('#finish');
+    finSeg.innerHTML = '';
+    for (const [v, label] of [[false, '1등 나오면 끝'], [true, '🐢 꼴등까지']]) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.className = v === !!room.untilLast ? 'on' : '';
+      b.disabled = !isHost;
+      b.onclick = () => socket.emit('settings', { untilLast: v });
+      finSeg.appendChild(b);
+    }
     const modeSeg = $('#mode');
     modeSeg.innerHTML = '';
     for (const [m, label] of [['solo', '개인전'], ['team', '팀전 2:2']]) {
@@ -221,15 +235,54 @@
     renderDraft(g);
     renderFeed();
 
+    // 꼴등 정하기: 누가 새로 완주하면 알려 준다
+    const rk = g.ranking || [];
+    if (rk.length > seenRank && g.phase !== 'over') {
+      const sid = rk[rk.length - 1];
+      banner(`${MEDAL[rk.length - 1] ?? '🏅'} ${g.sideNames[sid]} ${rk.length}등!`, false);
+      Sound.play('finish');
+    }
+    seenRank = rk.length;
+
     if (g.phase === 'over') {
+      if (!overPlayed) Sound.play('win');
+      overPlayed = true;
       $('#win').classList.remove('hidden');
       const teamGame = g.sides.length < g.order.length;
-      $('#win-text').textContent = g.winners.includes(me)
-        ? teamGame ? '우리 팀 승리!' : '이겼습니다!'
-        : `${g.sideNames[g.winner]} 승리`;
+      const mySide = g.sideOf[me];
+      const rankList = $('#win-rank');
+      if (g.untilLast && g.loser) {
+        const place = rk.indexOf(mySide) + 1;
+        const amLast = mySide === g.loser;
+        $('#win-seal').textContent = amLast ? '🐢' : place === 1 ? '勝' : place;
+        $('#win-text').textContent = !mySide
+          ? `${g.sideNames[g.loser]} 꼴등!`
+          : amLast
+            ? teamGame ? '우리 팀이 꼴등…' : '꼴등입니다… 🐢'
+            : place === 1 ? (teamGame ? '우리 팀 1등!' : '1등!') : `${place}등! 꼴등은 면했다`;
+        rankList.innerHTML = '';
+        rk.forEach((sid, i) => {
+          const li = document.createElement('li');
+          const last = sid === g.loser;
+          li.className = (last ? 'last' : '') + (sid === mySide ? ' mine' : '');
+          li.style.setProperty('--c', COLOR[g.sideColors[sid]]);
+          li.innerHTML = '<span class="wr-place"></span><span class="chip"></span><span class="wr-name"></span>';
+          li.querySelector('.wr-place').textContent = last ? '🐢 꼴등' : `${MEDAL[i] ?? ''} ${i + 1}등`;
+          li.querySelector('.wr-name').textContent = g.sideNames[sid];
+          rankList.appendChild(li);
+        });
+        rankList.classList.remove('hidden');
+      } else {
+        $('#win-seal').textContent = '勝';
+        $('#win-text').textContent = g.winners.includes(me)
+          ? teamGame ? '우리 팀 승리!' : '이겼습니다!'
+          : `${g.sideNames[g.winner]} 승리`;
+        rankList.classList.add('hidden');
+      }
       $('#btn-again').classList.toggle('hidden', room.hostId !== me);
     } else {
       $('#win').classList.add('hidden');
+      overPlayed = false;
     }
   }
 
@@ -245,13 +298,17 @@
       const home = ps.filter((x) => x === HOME).length;
       const done = ps.filter((x) => x === DONE).length;
       const card = document.createElement('div');
-      card.className = 'pcard' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '');
+      const place = (g.ranking || []).indexOf(sid);
+      card.className = 'pcard' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '') + (place >= 0 ? ' ranked' : '');
       card.style.setProperty('--c', COLOR[g.sideColors[sid]]);
       card.innerHTML = `
-        <div class="ptop"><span class="chip"></span><span class="pname"></span><span class="pstat"></span></div>
+        <div class="ptop"><span class="chip"></span><span class="pname"></span><span class="pstat"></span><span class="rank-badge"></span></div>
         <div class="members"></div>
         <div class="augs"></div>
         <div class="tray"></div>`;
+      const badge = card.querySelector('.rank-badge');
+      if (place >= 0) badge.textContent = sid === g.loser ? '🐢 꼴등' : `${MEDAL[place] ?? '🏅'} ${place + 1}등`;
+      else badge.remove();
       if (teamSide) {
         card.querySelector('.pname').textContent = g.sideNames[sid] + (sid === mySide ? ' (우리 팀)' : '');
         const mbox = card.querySelector('.members');
@@ -324,6 +381,8 @@
     }
     if (fresh) {
       seenThrow = lt.seq;
+      Sound.play('throw');
+      setTimeout(() => Sound.play('result', lt.result), 420);
       const who = lt.by === me ? '' : `${nameOf(lt.by)} · `;
       banner(who + RN[lt.result] + (lt.result >= 4 ? '!' : ''), lt.result >= 4 || lt.result < 0);
     }
@@ -337,7 +396,8 @@
     else if (!myTurn && teamGame) msg = `${g.sideNames[g.side]} · ${cur} 님 차례`;
     else if (!myTurn) msg = `${cur} 님 차례`;
     else if (g.phase === 'throw') msg = g.pending.length ? '한 번 더 던지세요!' : '내 차례 — 윷을 던지세요';
-    else msg = selFrom === null ? '움직일 말을 고르세요' : '갈 곳을 누르세요';
+    else if (selFrom !== null) msg = '갈 곳을 누르세요';
+    else msg = g.pending.length > 1 ? '끗수와 말을 마음대로 골라 쓰세요 (순서·나눠 쓰기 자유)' : '움직일 말을 고르세요';
     $('#turn-msg').textContent = msg;
 
     const pend = $('#pending');
@@ -357,11 +417,18 @@
       pend.appendChild(b);
     });
 
+    const myThrow = myTurn && g.phase === 'throw' && !g.pending.length;
+    if (myThrow && !wasMyThrow && seenThrow) setTimeout(() => Sound.play('turn'), 900);
+    wasMyThrow = myThrow;
     $('#btn-throw').disabled = !(myTurn && g.phase === 'throw');
   }
 
-  function token(color, count) {
+  function token(color, count, movable = false) {
     const g = el('g', { class: 'token' });
+    if (movable) {
+      el('circle', { r: 27, class: 'halo-solid' }, g);
+      el('circle', { r: 24, class: 'halo' }, g);
+    }
     el('ellipse', { cx: 2, cy: 6, rx: 20, ry: 16, class: 'shadow' }, g);
     el('circle', { r: 20, fill: COLOR[color], class: 'body' }, g);
     el('circle', { r: 12, class: 'ring' }, g);
@@ -379,23 +446,28 @@
     const lm = g.lastMove;
     const freshMove = lm && lm.seq !== seenMove;
     let mover = null;
+    const mySide = g.sideOf[me];
+    const selMove = selFrom === null ? null : legal.find((m) => m.from === selFrom);
     for (const sid of g.sides) {
       const color = g.sideColors[sid];
       const counts = {};
       for (const pos of g.pieces[sid]) if (pos !== HOME && pos !== DONE) counts[pos] = (counts[pos] || 0) + 1;
       for (const [posStr, n] of Object.entries(counts)) {
         const pos = Number(posStr);
-        const t = token(color, n);
+        const isMovable = legal.some((m) => m.from === pos);
+        const t = token(color, n, isMovable);
         t.style.transform = at(pos);
         t.dataset.from = pos;
         if (g.stuck?.[sid]?.some((st, i) => st && g.pieces[sid][i] === pos)) {
           t.classList.add('stuck');
           el('text', { x: -18, y: -14, class: 'stuck-t' }, t).textContent = '🍯';
         }
-        if (legal.some((m) => m.from === pos)) {
+        if (isMovable) {
           t.classList.add('movable');
           if (selFrom === pos) t.classList.add('selected');
         }
+        // 잡을 상대 말: 말을 직접 눌러도 이동된다
+        if (selMove?.captures && !selMove.protectedBy && sid !== mySide && pos === selMove.dest) t.classList.add('capturable');
         if (freshMove && sid === lm.side && pos === lm.dest) mover = t;
         layer.appendChild(t);
       }
@@ -403,11 +475,15 @@
     if (freshMove) {
       seenMove = lm.seq;
       const tdef = lm.tile && g.tileDefs?.[lm.tile.type];
-      if (lm.captured) banner(`잡았다!`, true);
+      if (lm.captured) {
+        banner(`잡았다!`, true);
+        setTimeout(() => Sound.play('capture'), Math.max(0, lm.path.length * 170 - 100));
+      }
       else if (lm.gust) banner('🌬️ 돌풍!', true);
       else if (lm.blocked) banner(lm.blocked === 'shield' ? '🛡️ 막혔다!' : '🏯 안전지대!', true);
       else if (tdef) banner(`${tdef.icon} ${lm.tile.ignored ? '함정 부숨!' : tdef.name + '!'}`, tdef.bad && !lm.tile.ignored);
       else if (lm.dest === DONE) banner('완주!', false);
+      if (!lm.captured && lm.dest !== DONE && lm.count > 1) Sound.play('stack');
       if (mover) animateAlong(mover, lm);
     }
   }
@@ -429,6 +505,7 @@
         t.classList.remove('moving');
         return;
       }
+      Sound.play('step', i);
       t.style.transform = at(steps[i++]);
     };
     tick();
@@ -448,16 +525,25 @@
     });
     const [x, y] = POS[m.dest];
     const tg = el('g', { class: 'target', transform: `translate(${x} ${y})`, 'data-target': '1' }, tl);
-    el('circle', { r: m.dest === DONE ? 26 : 28, class: 'target-ring' }, tg);
+    const isCapture = !!m.captures && !m.protectedBy && m.dest !== DONE;
+    if (isCapture) tg.classList.add('capture');
+    el('circle', { r: m.dest === DONE ? 26 : isCapture ? 32 : 28, class: 'target-ring' + (isCapture ? ' capture' : '') }, tg);
     const tdef = m.tile && g.tileDefs?.[m.tile];
     let label = null;
     let warn = false;
     if (m.dest === DONE) el('text', { y: 6, class: 'target-t' }, tg).textContent = '나기';
     else if (m.protectedBy) [label, warn] = [m.protectedBy === 'shield' ? '🛡️ 방패에 막힘' : '🏯 못 잡음', true];
-    else if (m.captures) [label, warn] = ['잡기!', true];
+    else if (isCapture) label = '⚔️ 잡기!';
     else if (tdef) [label, warn] = [`${tdef.icon} ${tdef.name}`, tdef.bad];
     else if (m.joins) label = '업기';
-    if (label) el('text', { y: -36, class: 'target-t' + (warn ? ' warn' : '') }, tg).textContent = label;
+    if (label) {
+      // 글자가 아니라 버튼처럼 보이는 알약 모양 (누르면 이동)
+      const w = label.length * 15 + 30;
+      const pos = el('g', { transform: 'translate(0 -46)' }, tg);
+      const pill = el('g', { class: 'pill ' + (isCapture ? 'capture' : warn ? 'warn' : '') }, pos);
+      el('rect', { x: -w / 2, y: -16, width: w, height: 32, rx: 16, class: 'pill-bg' }, pill);
+      el('text', { y: 6, class: 'pill-t' }, pill).textContent = label;
+    }
   }
 
   // ---------- 증강전 ----------
@@ -575,6 +661,7 @@
   function onBoardClick(e) {
     if (!room?.game) return;
     if (e.target.closest('[data-target]')) return doMove();
+    if (e.target.closest('.token.capturable')) return doMove();
     const t = e.target.closest('.token.movable');
     if (t) return pick(Number(t.dataset.from));
     if (selFrom !== null) {
@@ -584,6 +671,20 @@
   }
 
   svg.addEventListener('click', onBoardClick);
+
+  // ---------- 다크모드 ----------
+  const themeBtn = $('#btn-theme');
+  const applyTheme = (t) => {
+    document.documentElement.dataset.theme = t;
+    themeBtn.textContent = t === 'dark' ? '☀️' : '🌙';
+    themeBtn.title = t === 'dark' ? '라이트 모드로' : '다크 모드로';
+  };
+  applyTheme(document.documentElement.dataset.theme || 'light');
+  themeBtn.onclick = () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('yut_theme', next);
+    applyTheme(next);
+  };
   $('#btn-throw').onclick = () => {
     $('#btn-throw').disabled = true;
     socket.emit('throw');
@@ -643,7 +744,7 @@
       return;
     }
     if (!room.game) {
-      seenThrow = seenMove = 0;
+      seenThrow = seenMove = seenRank = 0;
       $('#sticks').innerHTML = '';
       return renderRoom();
     }

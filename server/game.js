@@ -107,7 +107,8 @@ class Game {
    * 말은 "편(side)" 단위로 가진다. 개인전은 사람마다 편 하나, 팀전은 팀원이 한 편의 말을 함께 쓴다.
    * @param {{id:string,name:string,side?:string}[]} players 차례 순서대로
    * @param {number} pieceCount 편당 말 개수
-   * @param {{rng?:()=>number, sideNames?:Record<string,string>, augments?:boolean}} [opts]
+   * @param {{rng?:()=>number, sideNames?:Record<string,string>, augments?:boolean, untilLast?:boolean}} [opts]
+   *   untilLast: 꼴등 정하기 — 1등이 나와도 마지막 한 편이 남을 때까지 계속한다
    */
   constructor(players, pieceCount = 4, opts = {}) {
     if (typeof opts === 'function') opts = { rng: opts };
@@ -129,8 +130,11 @@ class Game {
     this.turnFlags = {};
     this.lastThrow = null;
     this.lastMove = null;
-    this.winner = null; // 이긴 편
+    this.winner = null; // 이긴 편 (1등)
     this.winners = []; // 이긴 편의 플레이어들
+    this.untilLast = !!opts.untilLast;
+    this.ranking = []; // 완주한 순서대로 편 (꼴등 정하기면 꼴등까지)
+    this.loser = null; // 꼴등 편
     this.seq = 0;
     this.log = [];
 
@@ -490,11 +494,7 @@ class Game {
     };
 
     if (mine.every((p) => p.pos === DONE)) {
-      this.phase = 'over';
-      this.winner = side;
-      this.winners = this.order.filter((id) => this.sideOf[id] === side);
-      this.pending = [];
-      this.say(`🎉 ${this.sideNames[side]} 승리!`);
+      this.finishSide(side);
       return;
     }
     if (this.bonus > 0) {
@@ -503,6 +503,41 @@ class Game {
       return;
     }
     this.settle();
+  }
+
+  /** 한 편이 말을 모두 내보냄 */
+  finishSide(side) {
+    this.ranking.push(side);
+    this.pending = [];
+    this.bonus = 0;
+    const place = this.ranking.length;
+    const left = this.sides.filter((s) => !this.ranking.includes(s));
+    if (!this.winner) {
+      this.winner = side;
+      this.winners = this.order.filter((id) => this.sideOf[id] === side);
+    }
+    if (!this.untilLast) {
+      this.phase = 'over';
+      this.say(`🎉 ${this.sideNames[side]} 승리!`);
+      return;
+    }
+    const medal = ['🥇', '🥈', '🥉'][place - 1] ?? '🏅';
+    if (left.length <= 1) {
+      this.say(`${medal} ${this.sideNames[side]} ${place}등!`);
+      if (left.length === 1) {
+        this.ranking.push(left[0]);
+        this.loser = left[0];
+        this.say(`🐢 ${this.sideNames[left[0]]} 꼴등 확정!`);
+      }
+      this.phase = 'over';
+      return;
+    }
+    this.say(`${medal} ${this.sideNames[side]} ${place}등! 나머지끼리 꼴등을 가립니다.`);
+    this.nextTurn();
+  }
+
+  finished(side) {
+    return this.ranking.includes(side);
   }
 
   /** 쓸 수 없는 결과(판에 말 없는 빽도, 끈끈이로 묶인 말뿐일 때 등)를 버리고, 남은 게 없으면 차례 넘김 */
@@ -526,7 +561,9 @@ class Game {
 
   nextTurn() {
     for (const p of this.pieces[this.side]) if (p.stuck > 0) p.stuck--;
-    this.turn = (this.turn + 1) % this.order.length;
+    // 이미 완주한 편은 차례에서 빠진다
+    do this.turn = (this.turn + 1) % this.order.length;
+    while (this.finished(this.side));
     this.phase = 'throw';
     this.pending = [];
     this.startTurn();
@@ -550,7 +587,7 @@ class Game {
   jinxTarget(pid) {
     for (let k = 1; k < this.order.length; k++) {
       const id = this.order[(this.turn + k) % this.order.length];
-      if (this.sideOf[id] !== this.sideOf[pid]) return id;
+      if (this.sideOf[id] !== this.sideOf[pid] && !this.finished(this.sideOf[id])) return id;
     }
     return null;
   }
@@ -668,6 +705,9 @@ class Game {
       lastMove: this.lastMove,
       winner: this.winner,
       winners: this.winners,
+      untilLast: this.untilLast,
+      ranking: this.ranking,
+      loser: this.loser,
       legalMoves: this.legalMoves(),
       log: this.log.slice(-40),
       augMode: this.augMode,

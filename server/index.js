@@ -58,6 +58,7 @@ function view(room) {
     hostId: room.hostId,
     mode: room.mode,
     augment: room.augment,
+    untilLast: room.untilLast,
     teams: TEAMS.map(({ name, color }) => ({ name, color })),
     pieceCount: room.pieceCount,
     players: room.players.map((p) => ({
@@ -218,7 +219,7 @@ io.on('connection', (socket) => {
     name = cleanName(name);
     if (!name) return fail('이름을 입력하세요.');
     leaveRoom(socket);
-    const room = { code: newCode(), hostId: myId, mode: 'solo', augment: false, pieceCount: 4, players: [], chat: [], game: null };
+    const room = { code: newCode(), hostId: myId, mode: 'solo', augment: false, untilLast: false, pieceCount: 4, players: [], chat: [], game: null };
     const player = { id: myId, token, name, color: COLORS[0], team: 0 };
     room.players.push(player);
     rooms.set(room.code, room);
@@ -252,7 +253,7 @@ io.on('connection', (socket) => {
     socket.emit('room', null);
   });
 
-  on('settings', ({ pieceCount, mode, augment }) => {
+  on('settings', ({ pieceCount, mode, augment, untilLast }) => {
     const { room } = ctx();
     if (!room || room.hostId !== myId) return fail('방장만 바꿀 수 있습니다.');
     if (room.game && room.game.phase !== 'over') return;
@@ -261,6 +262,7 @@ io.on('connection', (socket) => {
       if ([2, 3, 4].includes(n)) room.pieceCount = n;
     }
     if (typeof augment === 'boolean') room.augment = augment;
+    if (typeof untilLast === 'boolean') room.untilLast = untilLast;
     if ((mode === 'solo' || mode === 'team') && mode !== room.mode) {
       room.mode = mode;
       // 팀전으로 바꾸면 들어온 순서대로 번갈아 배정
@@ -287,7 +289,7 @@ io.on('connection', (socket) => {
     room.players = room.players.filter((p) => !p.left);
     if (room.players.length < 2) return fail('2명 이상 모여야 시작할 수 있습니다.');
     const { players, sideNames } = lineup(room);
-    room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment });
+    room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment, untilLast: room.untilLast });
     broadcast(room);
   });
 

@@ -194,3 +194,60 @@ test('팀전: 자동 진행으로 끝까지 돈다', () => {
     assert.equal(g.phase, 'over');
   }
 });
+
+// ---------- 꼴등 정하기 ----------
+const THREE = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
+const finishOne = (g, pid) => {
+  // pid의 말을 하나만 남기고 완주시킨 뒤, 마지막 말을 완주
+  const side = g.sideOf[pid];
+  g.turn = g.order.indexOf(pid);
+  g.pieces[side].forEach((p, i) => Object.assign(p, i === 0 ? piece(19, [19]) : piece(DONE, [])));
+  give(g, 2);
+  g.move(pid, 0, 19);
+};
+
+test('기본: 1등이 나오면 바로 끝', () => {
+  const g = new Game(THREE, 2);
+  finishOne(g, 'a');
+  assert.equal(g.phase, 'over');
+  assert.deepEqual(g.ranking, ['a']);
+  assert.equal(g.loser, null);
+});
+
+test('꼴등 정하기: 1등 뒤에도 계속, 완주한 사람은 차례에서 빠짐', () => {
+  const g = new Game(THREE, 2, { untilLast: true });
+  finishOne(g, 'a');
+  assert.equal(g.phase, 'throw', '계속 진행');
+  assert.equal(g.winner, 'a');
+  assert.equal(g.current, 'b');
+  g.nextTurn();
+  assert.equal(g.current, 'c');
+  g.nextTurn();
+  assert.equal(g.current, 'b', 'a는 건너뜀');
+  finishOne(g, 'b');
+  assert.equal(g.phase, 'over');
+  assert.deepEqual(g.ranking, ['a', 'b', 'c']);
+  assert.equal(g.loser, 'c');
+  assert.match(g.log.at(-1).text, /C 님 꼴등/);
+});
+
+test('꼴등 정하기: 2명이면 1등과 동시에 꼴등 확정', () => {
+  const g = new Game(P, 2, { untilLast: true });
+  finishOne(g, 'b');
+  assert.equal(g.phase, 'over');
+  assert.deepEqual(g.ranking, ['b', 'a']);
+  assert.equal(g.loser, 'a');
+});
+
+test('꼴등 정하기: 자동 진행으로 4명 모두 순위가 매겨짐 (증강전 포함)', () => {
+  const FOUR = [...THREE, { id: 'd', name: 'D' }];
+  for (let k = 0; k < 60; k++) {
+    const g = new Game(FOUR, 4, { untilLast: true, augments: k % 2 === 1 });
+    let steps = 0;
+    while (g.phase !== 'over' && steps++ < 15000) g.autoStep();
+    assert.equal(g.phase, 'over');
+    assert.equal(g.ranking.length, 4);
+    assert.equal(new Set(g.ranking).size, 4);
+    assert.equal(g.loser, g.ranking[3]);
+  }
+});
