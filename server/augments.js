@@ -1,0 +1,63 @@
+'use strict';
+
+/**
+ * 증강전 카드 20종.
+ * kind: passive(자동) | active(눌러서 사용)
+ * every: 내 차례 N번마다 1회 충전 / max: 최대 보유 / initial: 시작 보유
+ * 판도를 뒤집지 않도록 대부분 "1칸 더" 또는 "한 번 더 던지기" 수준으로 맞췄다.
+ */
+const AUGMENTS = [
+  { id: 'shield', icon: '🛡️', name: '무적 방패', kind: 'passive', every: 8, max: 1,
+    desc: '8턴마다 방패 1개 충전(최대 1개). 내 편 말이 잡힐 때 방패가 막아 주고, 상대 말은 한 칸 앞에 멈춥니다.' },
+  { id: 'doublethrow', icon: '🎲', name: '연타', kind: 'passive', every: 7,
+    desc: '7번째 차례마다 윷을 한 번 더 던집니다.' },
+  { id: 'reroll', icon: '🔁', name: '다시 던지기', kind: 'active', every: 3, max: 1,
+    desc: '3턴마다 1회 충전. 마지막에 나온 결과를 버리고 다시 던집니다.' },
+  { id: 'choose', icon: '🎯', name: '마음대로', kind: 'active', every: 8, initial: 1, max: 1,
+    desc: '처음 1회 + 8턴마다 충전. 던지는 대신 도·개·걸·윷 중 원하는 결과를 고릅니다.' },
+  { id: 'jinx', icon: '🌀', name: '훼방', kind: 'active', every: 3, max: 1,
+    desc: '3턴마다 1회 충전. 다음 상대가 처음 던진 결과를 한 칸 줄입니다(최소 도).' },
+  { id: 'gust', icon: '🌬️', name: '돌풍', kind: 'active', every: 2, max: 1,
+    desc: '2턴마다 1회 충전. 판 위 상대 말 하나를 무작위로 한 칸 뒤로 밀어냅니다.' },
+  { id: 'quickstart', icon: '🐎', name: '빠른 출발', kind: 'passive',
+    desc: '새 말을 판에 낼 때 2칸 더 갑니다.' },
+  { id: 'headstart', icon: '🐣', name: '첫걸음', kind: 'passive',
+    desc: '시작할 때 말 하나가 이미 모 자리(5번 칸)에 나가 있습니다.' },
+  { id: 'lightfoot', icon: '🪶', name: '가벼운 발', kind: 'passive',
+    desc: '도가 나오면 3칸(걸만큼) 갑니다.' },
+  { id: 'sprint', icon: '💨', name: '질주', kind: 'passive',
+    desc: '걸·윷·모가 나오면 1칸 더 갑니다.' },
+  { id: 'porter', icon: '🎒', name: '짐꾼', kind: 'passive',
+    desc: '업힌 말(2개 이상)을 움직일 때 1칸 더 갑니다.' },
+  { id: 'shortcut', icon: '🧭', name: '지름길 달인', kind: 'passive',
+    desc: '모서리(모·뒷모)를 지나가기만 해도 지름길로 꺾습니다.' },
+  { id: 'blessing', icon: '🍀', name: '전화위복', kind: 'passive',
+    desc: '빽도가 나오면 윷으로 바뀝니다.' },
+  { id: 'lucky', icon: '✨', name: '행운아', kind: 'passive',
+    desc: '윷가락이 배(평평한 면)로 떨어질 확률이 조금 높습니다. 걸·윷이 잘 나와요.' },
+  { id: 'hunter', icon: '🏹', name: '사냥꾼', kind: 'passive', cooldown: 4,
+    desc: '상대 말을 잡으면 한 번이 아니라 두 번 더 던집니다. (발동 후 4턴 쉼)' },
+  { id: 'revenge', icon: '🔥', name: '복수심', kind: 'passive', cooldown: 4,
+    desc: '내 편 말이 잡히면 다음 내 차례에 한 번 더 던집니다. (발동 후 4턴 쉼)' },
+  { id: 'safezone', icon: '🏯', name: '안전지대', kind: 'passive',
+    desc: '모서리(참먹이·모·뒷모·찌모)와 방에 있는 내 편 말은 잡히지 않습니다.' },
+  { id: 'finisher', icon: '🏁', name: '마무리', kind: 'passive',
+    desc: '말을 완주시키면 한 번 더 던집니다.' },
+  { id: 'piggyback', icon: '🤝', name: '업기 달인', kind: 'passive', cooldown: 3,
+    desc: '말을 업으면 한 번 더 던집니다. (발동 후 3턴 쉼)' },
+  { id: 'immune', icon: '🥾', name: '함정 면역', kind: 'passive',
+    desc: '구덩이·끈끈이 함정에 걸리지 않고, 밟으면 함정을 부수고 한 번 더 던집니다.' },
+];
+
+const AUG_BY_ID = Object.fromEntries(AUGMENTS.map((a) => [a.id, a]));
+
+/** 판 위 특수 칸 */
+const TILES = {
+  pit: { icon: '🕳️', name: '구덩이', bad: true, desc: '멈추면 2칸 뒤로' },
+  sticky: { icon: '🍯', name: '끈끈이', bad: true, desc: '멈추면 다음 내 편 차례에 못 움직임' },
+  wind: { icon: '🍃', name: '순풍', bad: false, desc: '멈추면 2칸 더 앞으로' },
+  chance: { icon: '🎁', name: '기회', bad: false, desc: '멈추면 한 번 더 던지기' },
+};
+const TILE_SET = ['pit', 'pit', 'sticky', 'wind', 'chance'];
+
+module.exports = { AUGMENTS, AUG_BY_ID, TILES, TILE_SET };

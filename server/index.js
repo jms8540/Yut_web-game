@@ -16,7 +16,7 @@ const TEAMS = [
 ];
 const AWAY_GRACE_MS = 10_000; // 접속이 끊긴 플레이어 차례를 자동 진행하기 전 대기 시간
 const AUTO_STEP_MS = 1_200;
-const EMPTY_ROOM_TTL_MS = 10 * 60_000;
+const EMPTY_ROOM_TTL_MS = 2 * 60_000;
 
 const app = express();
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -57,6 +57,7 @@ function view(room) {
     code: room.code,
     hostId: room.hostId,
     mode: room.mode,
+    augment: room.augment,
     teams: TEAMS.map(({ name, color }) => ({ name, color })),
     pieceCount: room.pieceCount,
     players: room.players.map((p) => ({
@@ -99,6 +100,17 @@ function scheduleAuto(room) {
   clearTimeout(room.autoTimer);
   const g = room.game;
   if (!g || g.phase === 'over') return;
+  if (g.phase === 'draft') {
+    // 접속이 끊긴 사람의 증강은 잠시 뒤 자동으로 고른다
+    const away = room.players.filter((p) => g.offers[p.id] && !g.aug[p.id] && !p.connected);
+    if (!away.length) return;
+    const delay = Math.max(AUTO_STEP_MS, ...away.map((p) => (p.left ? 0 : AWAY_GRACE_MS - (Date.now() - (p.awaySince ?? 0)))));
+    room.autoTimer = setTimeout(() => {
+      for (const p of away) if (room.game?.phase === 'draft' && !room.game.aug[p.id]) room.game.pick(p.id, room.game.offers[p.id][0]);
+      broadcast(room);
+    }, delay);
+    return;
+  }
   const p = room.players.find((x) => x.id === g.current);
   if (!p || p.connected) return;
   const waited = Date.now() - (p.awaySince ?? 0);
@@ -206,7 +218,7 @@ io.on('connection', (socket) => {
     name = cleanName(name);
     if (!name) return fail('이름을 입력하세요.');
     leaveRoom(socket);
-    const room = { code: newCode(), hostId: myId, mode: 'solo', pieceCount: 4, players: [], chat: [], game: null };
+    const room = { code: newCode(), hostId: myId, mode: 'solo', augment: false, pieceCount: 4, players: [], chat: [], game: null };
     const player = { id: myId, token, name, color: COLORS[0], team: 0 };
     room.players.push(player);
     rooms.set(room.code, room);
@@ -240,7 +252,7 @@ io.on('connection', (socket) => {
     socket.emit('room', null);
   });
 
-  on('settings', ({ pieceCount, mode }) => {
+  on('settings', ({ pieceCount, mode, augment }) => {
     const { room } = ctx();
     if (!room || room.hostId !== myId) return fail('방장만 바꿀 수 있습니다.');
     if (room.game && room.game.phase !== 'over') return;
@@ -248,6 +260,7 @@ io.on('connection', (socket) => {
       const n = Number(pieceCount);
       if ([2, 3, 4].includes(n)) room.pieceCount = n;
     }
+    if (typeof augment === 'boolean') room.augment = augment;
     if ((mode === 'solo' || mode === 'team') && mode !== room.mode) {
       room.mode = mode;
       // 팀전으로 바꾸면 들어온 순서대로 번갈아 배정
@@ -274,7 +287,7 @@ io.on('connection', (socket) => {
     room.players = room.players.filter((p) => !p.left);
     if (room.players.length < 2) return fail('2명 이상 모여야 시작할 수 있습니다.');
     const { players, sideNames } = lineup(room);
-    room.game = new Game(players, room.pieceCount, { sideNames });
+    room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment });
     broadcast(room);
   });
 
@@ -299,6 +312,20 @@ io.on('connection', (socket) => {
     if (!room?.game) return;
     if (!Number.isInteger(resultIndex) || !Number.isInteger(from)) return fail('잘못된 요청입니다.');
     room.game.move(myId, resultIndex, from);
+    broadcast(room);
+  });
+
+  on('pick', ({ augId }) => {
+    const { room } = ctx();
+    if (!room?.game) return;
+    room.game.pick(myId, String(augId));
+    broadcast(room);
+  });
+
+  on('ability', ({ choice }) => {
+    const { room } = ctx();
+    if (!room?.game) return;
+    room.game.useAbility(myId, choice);
     broadcast(room);
   });
 
