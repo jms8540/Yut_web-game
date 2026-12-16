@@ -251,3 +251,104 @@ test('꼴등 정하기: 자동 진행으로 4명 모두 순위가 매겨짐 (증
     assert.equal(g.loser, g.ranking[3]);
   }
 });
+
+// ---------- 증강 여러 장 ----------
+const { DRAFT_TURNS, EXTRA_THROW, MAX_EXTRA } = require('../server/augments');
+
+/** 첫 선택을 끝내고 첫 차례가 시작된 증강전 게임 */
+function augGame(rng) {
+  const g = new Game(P, 4, { augments: true, rng });
+  while (g.phase === 'draft') g.autoStep();
+  return g;
+}
+
+test('증강: 시작에 1장, 내 8·16번째 차례에 3장 중 1장씩 — 총 3장', () => {
+  const g = augGame();
+  const me = g.current;
+  assert.equal(g.aug[me].length, 1);
+  for (const [i, turn] of DRAFT_TURNS.entries()) {
+    g.turnsOf[me] = turn - 1;
+    g.startTurn();
+    assert.equal(g.phase, 'draft');
+    assert.deepEqual(g.drafters, [me], '고르는 사람은 나 혼자');
+    assert.equal(g.offers[me].length, 3);
+    g.pick(me, g.offers[me][0]);
+    assert.equal(g.phase, 'throw');
+    assert.equal(g.aug[me].length, 2 + i);
+  }
+  g.turnsOf[me] = 23;
+  g.startTurn();
+  assert.equal(g.phase, 'throw', '3장을 다 골랐으면 더 이상 안 열림');
+  assert.equal(g.aug[me].length, 3);
+});
+
+test('증강: 후보에 이미 가진 증강·시작 전용 증강은 나오지 않음', () => {
+  for (let k = 0; k < 40; k++) {
+    const g = augGame();
+    const me = g.current;
+    g.turnsOf[me] = DRAFT_TURNS[0] - 1;
+    g.startTurn();
+    const owned = g.aug[me].map((a) => a.id);
+    for (const id of g.offers[me]) {
+      assert.ok(!owned.includes(id), '중복 후보');
+      assert.notEqual(id, 'headstart');
+    }
+  }
+});
+
+test('증강: 한 번 더 던지기 계열은 최대 2장까지만 후보에 나옴', () => {
+  const mk = (id) => ({ id, charges: 0, turns: 0, revenge: false });
+  for (let k = 0; k < 40; k++) {
+    const g = augGame();
+    const me = g.current;
+    g.aug[me] = [mk('doublethrow'), mk('finisher')];
+    assert.equal(MAX_EXTRA, 2);
+    g.turnsOf[me] = DRAFT_TURNS[0] - 1;
+    g.startTurn();
+    for (const id of g.offers[me]) assert.ok(!EXTRA_THROW.has(id), `${id} 은(는) 3번째 추가 던지기 증강`);
+  }
+});
+
+test('증강: 능동 증강이 여러 개면 id로 골라 쓰고 다른 것은 그대로 남음', () => {
+  const g = augGame();
+  const me = g.current;
+  g.aug[me] = [
+    { id: 'reroll', charges: 1, turns: 0, revenge: false },
+    { id: 'jinx', charges: 1, turns: 0, revenge: false },
+  ];
+  g.phase = 'throw';
+  assert.ok(g.canUse(me, 'jinx'));
+  assert.ok(!g.canUse(me, 'reroll'), '던진 결과가 없으면 다시 던지기는 못 씀');
+  g.useAbility(me, 'jinx', null);
+  assert.equal(g.augOf(me, 'jinx').charges, 0);
+  assert.equal(g.augOf(me, 'reroll').charges, 1);
+  assert.ok(g.jinxed.size === 1);
+});
+
+test('증강: 같은 효과 두 개(이동 보정)가 함께 적용됨', () => {
+  const g = augGame();
+  const me = g.current;
+  g.aug[me] = [
+    { id: 'sprint', charges: 0, turns: 0, revenge: false },
+    { id: 'porter', charges: 0, turns: 0, revenge: false },
+  ];
+  assert.equal(g.stepsFor(me, 3, false, 2), 5, '걸 3 + 질주 1 + 짐꾼 1');
+  assert.equal(g.stepsFor(me, 3, false, 1), 4);
+});
+
+test('증강: 자동 진행으로 끝까지 가도 증강은 3장을 넘지 않고 중복 없음', () => {
+  for (let k = 0; k < 40; k++) {
+    const g = new Game(P, 4, { augments: true });
+    let steps = 0;
+    while (g.phase !== 'over' && steps++ < 15000) {
+      g.autoStep();
+      for (const id of g.order) {
+        const ids = g.aug[id].map((a) => a.id);
+        assert.ok(ids.length <= 1 + DRAFT_TURNS.length);
+        assert.equal(new Set(ids).size, ids.length);
+        assert.ok(ids.filter((x) => EXTRA_THROW.has(x)).length <= MAX_EXTRA, '추가 던지기 계열 초과');
+      }
+    }
+    assert.equal(g.phase, 'over');
+  }
+});

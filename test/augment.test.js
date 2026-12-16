@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const { Game, HOME, DONE } = require('../server/game');
 const { AUGMENTS, AUG_BY_ID } = require('../server/augments');
 
-/** a의 차례가 n번 돌아오도록 진행 (시작 시점에 이미 1턴) */
+/** a의 차례가 n번 돌아오도록 진행 (시작 시점에 이미 1턴). 8번째 차례엔 증강 선택 단계가 열리지만 이 헬퍼는 신경 쓰지 않고 넘어간다 */
 function advanceTurns(g, n) {
-  while (g.aug.a.turns < n) g.nextTurn();
+  while (g.aug.a[0].turns < n) g.nextTurn();
 }
 
 const P = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
@@ -48,21 +48,21 @@ test('드래프트: 3장씩, 서로 겹치지 않음, 다 고르면 시작', () 
 
 test('방패: 주기마다 충전, 잡히지 않고 상대는 한 칸 앞에 멈춤', () => {
   const g = augGame('quickstart', 'shield');
-  g.aug.b.charges = 1;
+  g.aug.b[0].charges = 1;
   g.pieces.b[0] = piece(4, [1, 2, 3, 4]);
   g.pieces.a[0] = piece(2, [1, 2]);
   give(g, 2);
   g.move('a', 0, 2);
   assert.equal(g.pieces.b[0].pos, 4, '방패로 살아남음');
   assert.equal(g.pieces.a[0].pos, 3, '한 칸 앞에 멈춤');
-  assert.equal(g.aug.b.charges, 0);
+  assert.equal(g.aug.b[0].charges, 0);
   // 충전 주기
   const h = augGame('shield');
   const every = AUG_BY_ID.shield.every;
   advanceTurns(h, every - 1);
-  assert.equal(h.aug.a.charges, 0);
+  assert.equal(h.aug.a[0].charges, 0);
   advanceTurns(h, every);
-  assert.equal(h.aug.a.charges, 1);
+  assert.equal(h.aug.a[0].charges, 1);
 });
 
 test('안전지대: 모서리의 말은 잡히지 않음', () => {
@@ -131,7 +131,7 @@ test('사냥꾼: 잡으면 두 번 더 / 복수심: 잡히면 다음 차례 한 
   g.move('a', 0, 2);
   assert.equal(g.phase, 'throw');
   assert.equal(g.bonus, 1, '하나는 바로 쓰고 하나 남음');
-  assert.equal(g.aug.b.revenge, true);
+  assert.equal(g.aug.b[0].revenge, true);
   g.pending = [];
   g.nextTurn();
   assert.equal(g.current, 'b');
@@ -207,20 +207,20 @@ test('좋은 칸: 순풍 2칸 더, 기회 한 번 더', () => {
 
 test('능동: 마음대로·다시 던지기·훼방·돌풍', () => {
   let g = augGame('choose');
-  g.useAbility('a', 3);
+  g.useAbility('a', 'choose', 3);
   assert.deepEqual(g.pending, [3]);
-  assert.throws(() => g.useAbility('a', 3), /쓸 수 없/);
+  assert.throws(() => g.useAbility('a', 'choose', 3), /쓸 수 없/);
 
   g = augGame('reroll');
-  g.aug.a.charges = 1;
+  g.aug.a[0].charges = 1;
   give(g, 1);
-  g.useAbility('a');
-  assert.equal(g.aug.a.charges, 0);
+  g.useAbility('a', 'reroll');
+  assert.equal(g.aug.a[0].charges, 0);
   assert.notEqual(g.lastThrow, null);
 
   g = augGame('jinx');
-  g.aug.a.charges = 1;
-  g.useAbility('a');
+  g.aug.a[0].charges = 1;
+  g.useAbility('a', 'jinx');
   g.pending = [];
   g.nextTurn();
   let i = 0;
@@ -230,9 +230,9 @@ test('능동: 마음대로·다시 던지기·훼방·돌풍', () => {
   assert.deepEqual(g.pending, [2]);
 
   g = augGame('gust');
-  g.aug.a.charges = 1;
+  g.aug.a[0].charges = 1;
   g.pieces.b[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
-  g.useAbility('a');
+  g.useAbility('a', 'gust');
   assert.equal(g.pieces.b[0].pos, 6);
 });
 

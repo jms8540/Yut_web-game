@@ -126,14 +126,14 @@ function scheduleAuto(room) {
   if (g.phase === 'draft') {
     room.draftDeadline ??= now + DRAFT_MS;
     room.deadline = room.draftDeadline;
-    const waiting = room.players.filter((p) => g.offers[p.id] && !g.aug[p.id]);
+    const waiting = room.players.filter((p) => g.drafters.includes(p.id));
     if (!waiting.length) return;
     const due = (p) => (p.connected ? room.draftDeadline : now + awayDelay(p));
     const delay = Math.max(0, Math.min(...waiting.map(due)) - now);
     room.autoTimer = setTimeout(() => {
       const t = Date.now();
       for (const p of waiting) {
-        if (room.game?.phase !== 'draft' || room.game.aug[p.id]) continue;
+        if (room.game?.phase !== 'draft' || !room.game.drafters.includes(p.id)) continue;
         if (due(p) <= t + 50) {
           if (p.connected) room.game.say(`⏰ ${p.name} 님 시간 초과 — 첫 번째 증강으로 골랐습니다.`);
           room.game.pick(p.id, room.game.offers[p.id][0]);
@@ -359,10 +359,10 @@ io.on('connection', (socket) => {
     broadcast(room);
   });
 
-  on('ability', ({ choice }) => {
+  on('ability', ({ augId, choice }) => {
     const { room } = ctx();
     if (!room?.game) return;
-    room.game.useAbility(myId, choice);
+    room.game.useAbility(myId, String(augId), choice);
     broadcast(room);
   });
 

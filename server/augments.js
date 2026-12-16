@@ -60,4 +60,14 @@ const TILES = {
 };
 const TILE_SET = ['pit', 'pit', 'sticky', 'wind', 'chance'];
 
-module.exports = { AUGMENTS, AUG_BY_ID, TILES, TILE_SET };
+/** 증강은 시작할 때 1장 + 내 N번째 차례마다 1장씩 더 고른다 (총 1 + DRAFT_TURNS.length 장) */
+const DRAFT_TURNS = [8, 16];
+/** 한 번에 보여 주는 후보 수 */
+const OFFER_COUNT = 3;
+/** '한 번 더 던지기' 계열: 겹치면 한 사람이 연속으로 던져 판이 기울기 때문에 최대 MAX_EXTRA장까지만 */
+const EXTRA_THROW = new Set(['doublethrow', 'finisher', 'piggyback', 'hunter', 'revenge', 'immune']);
+const MAX_EXTRA = 2;
+/** 판 도중에는 줄 수 없는 증강 (시작 때만 의미가 있음) */
+const START_ONLY = new Set(['headstart']);
+
+module.exports = { AUGMENTS, AUG_BY_ID, TILES, TILE_SET, DRAFT_TURNS, OFFER_COUNT, EXTRA_THROW, MAX_EXTRA, START_ONLY };

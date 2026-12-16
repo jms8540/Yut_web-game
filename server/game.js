@@ -1,6 +1,8 @@
 'use strict';
 
-const { AUGMENTS, AUG_BY_ID, TILES, TILE_SET } = require('./augments');
+const {
+  AUGMENTS, AUG_BY_ID, TILES, TILE_SET, DRAFT_TURNS, OFFER_COUNT, EXTRA_THROW, MAX_EXTRA, START_ONLY,
+} = require('./augments');
 
 /*
  * 윷판 노드 번호 (29칸)
@@ -140,19 +142,28 @@ class Game {
 
     // 증강전
     this.augMode = !!opts.augments;
-    this.aug = {}; // pid -> { id, charges, turns, revenge }
-    this.offers = {};
+    this.aug = {}; // pid -> [{ id, charges, turns, revenge, lastFired }] (가진 증강 목록)
+    this.offers = {}; // pid -> 후보 id 3개 (고르는 중인 사람만)
+    this.drafters = []; // 지금 증강을 골라야 하는 사람들
+    this.initialDraft = false; // 판 시작 때의 첫 선택 단계인지
+    this.turnsOf = {}; // pid -> 내가 진행한 차례 수
     this.tiles = {}; // node -> tile type
     this.jinxed = new Set();
 
     if (this.augMode) {
       this.phase = 'draft';
+      this.initialDraft = true;
+      this.drafters = [...this.order];
+      for (const pid of this.order) {
+        this.aug[pid] = [];
+        this.turnsOf[pid] = 0;
+      }
       const deck = shuffle(AUGMENTS.map((a) => a.id), this.rng);
       this.order.forEach((pid, i) => {
         this.offers[pid] = [0, 1, 2].map((k) => deck[(i * 3 + k) % deck.length]);
       });
       for (const t of TILE_SET) this.placeTile(t);
-      this.say('증강전! 각자 증강 카드를 하나씩 고르세요.');
+      this.say(`증강전! 각자 증강 카드를 고르세요. (내 ${DRAFT_TURNS.join('·')}번째 차례에 한 장씩 더 고릅니다)`);
     } else {
       this.startTurn();
       this.say(`${this.names[this.current]} 님부터 시작합니다.`);
@@ -174,13 +185,18 @@ class Game {
   }
 
   // ---------- 증강 도우미 ----------
+  /** pid가 가진 증강 id의 상태 객체 (없으면 undefined) */
+  augOf(pid, id) {
+    return this.aug[pid]?.find((a) => a.id === id);
+  }
+
   has(pid, id) {
-    return this.aug[pid]?.id === id;
+    return !!this.augOf(pid, id);
   }
 
   /** 편 안에 그 증강을 가진 사람 (없으면 undefined) */
   sideMember(side, id, pred = () => true) {
-    return this.order.find((p) => this.sideOf[p] === side && this.has(p, id) && pred(this.aug[p]));
+    return this.order.find((p) => this.sideOf[p] === side && this.has(p, id) && pred(this.augOf(p, id)));
   }
 
   stepsFor(pid, r, fromHome, stack) {
@@ -194,14 +210,15 @@ class Game {
   }
 
   /** 재사용 대기(cooldown) 증강이 지금 발동 가능한지 */
-  ready(pid) {
-    const a = this.aug[pid];
-    const cd = AUG_BY_ID[a.id].cooldown;
+  ready(pid, id) {
+    const a = this.augOf(pid, id);
+    const cd = AUG_BY_ID[id].cooldown;
     return !cd || a.lastFired == null || a.turns - a.lastFired >= cd;
   }
 
-  fire(pid) {
-    this.aug[pid].lastFired = this.aug[pid].turns;
+  fire(pid, id) {
+    const a = this.augOf(pid, id);
+    a.lastFired = a.turns;
   }
 
   simOpts(pid) {
@@ -234,20 +251,47 @@ class Game {
   }
 
   // ---------- 진행 ----------
+  /** pid에게 보여 줄 후보: 이미 가진 것 제외, '한 번 더 던지기' 계열은 MAX_EXTRA장까지, 시작 전용은 판 도중 제외 */
+  offerFor(pid) {
+    const owned = new Set(this.aug[pid].map((a) => a.id));
+    const extra = this.aug[pid].filter((a) => EXTRA_THROW.has(a.id)).length;
+    const pool = AUGMENTS.filter(
+      (d) => !owned.has(d.id) && !START_ONLY.has(d.id) && !(extra >= MAX_EXTRA && EXTRA_THROW.has(d.id)),
+    ).map((d) => d.id);
+    return shuffle(pool, this.rng).slice(0, OFFER_COUNT);
+  }
+
+  /** 판 도중, 그 사람만 증강을 한 장 더 고르는 단계 */
+  openDraft(pid) {
+    this.offers = { [pid]: this.offerFor(pid) };
+    this.drafters = [pid];
+    this.phase = 'draft';
+    this.say(`${this.names[pid]}: 🃏 ${this.turnsOf[pid]}번째 차례 — 증강을 한 장 더 고릅니다. (${this.aug[pid].length + 1}/${1 + DRAFT_TURNS.length})`);
+  }
+
   pick(pid, augId) {
     if (this.phase !== 'draft') throw new Error('지금은 증강을 고를 수 없습니다.');
+    if (!this.drafters.includes(pid)) throw new Error('지금은 고를 차례가 아닙니다.');
     if (!this.offers[pid]?.includes(augId)) throw new Error('고를 수 없는 증강입니다.');
-    if (this.aug[pid]) throw new Error('이미 골랐습니다.');
     const def = AUG_BY_ID[augId];
-    this.aug[pid] = { id: augId, charges: def.initial ?? 0, turns: 0, revenge: false };
-    if (this.order.every((p) => this.aug[p])) this.beginAfterDraft();
+    this.aug[pid].push({ id: augId, charges: def.initial ?? 0, turns: 0, revenge: false });
+    this.drafters = this.drafters.filter((p) => p !== pid);
+    delete this.offers[pid];
+    if (this.drafters.length) return;
+    if (this.initialDraft) {
+      this.initialDraft = false;
+      this.beginAfterDraft();
+    } else {
+      this.say(`${this.names[pid]}: ${def.icon} ${def.name} 획득!`);
+      this.phase = 'throw';
+    }
   }
 
   beginAfterDraft() {
     for (const pid of this.order) {
-      const def = AUG_BY_ID[this.aug[pid].id];
+      const def = AUG_BY_ID[this.aug[pid][0].id];
       this.say(`${this.names[pid]}: ${def.icon} ${def.name}`);
-      if (def.id === 'headstart') {
+      if (this.has(pid, 'headstart')) {
         const p = this.pieces[this.sideOf[pid]].find((q) => q.pos === HOME);
         if (p) {
           if (this.tiles[5]) {
@@ -270,25 +314,29 @@ class Game {
     this.turnFlags = {};
     if (!this.augMode) return;
     const pid = this.current;
-    const a = this.aug[pid];
-    const def = AUG_BY_ID[a.id];
-    a.turns++;
     const name = this.names[pid];
-    if (def.every && a.turns % def.every === 0) {
-      if (def.id === 'doublethrow') {
+    this.turnsOf[pid]++;
+    for (const a of this.aug[pid]) {
+      const def = AUG_BY_ID[a.id];
+      a.turns++;
+      if (def.every && a.turns % def.every === 0) {
+        if (def.id === 'doublethrow') {
+          this.bonus++;
+          this.say(`${name}: 🎲 연타! 이번 차례에 한 번 더 던집니다.`);
+        } else if (a.charges < def.max) {
+          a.charges++;
+          this.say(`${name}: ${def.icon} ${def.name} 충전`);
+        }
+      }
+      if (a.revenge) {
+        a.revenge = false;
+        this.fire(pid, 'revenge');
         this.bonus++;
-        this.say(`${name}: 🎲 연타! 이번 차례에 한 번 더 던집니다.`);
-      } else if (a.charges < def.max) {
-        a.charges++;
-        this.say(`${name}: ${def.icon} ${def.name} 충전`);
+        this.say(`${name}: 🔥 복수심! 한 번 더 던집니다.`);
       }
     }
-    if (a.revenge) {
-      a.revenge = false;
-      this.fire(pid);
-      this.bonus++;
-      this.say(`${name}: 🔥 복수심! 한 번 더 던집니다.`);
-    }
+    // 내 8·16번째 차례: 증강 한 장 더
+    if (DRAFT_TURNS.includes(this.turnsOf[pid])) this.openDraft(pid);
   }
 
   legalMoves() {
@@ -417,7 +465,7 @@ class Game {
       const prot = this.protection(dest, side);
       if (prot) {
         blocked = prot.by;
-        if (prot.by === 'shield') this.aug[prot.pid].charges--;
+        if (prot.by === 'shield') this.augOf(prot.pid, 'shield').charges--;
         trail = trail.slice(0, -1);
         dest = trail.length ? trail[trail.length - 1] : HOME;
         path.push(dest);
@@ -452,7 +500,7 @@ class Game {
         if (hit) {
           captured += hit;
           const avenger = this.sideMember(sid, 'revenge');
-          if (avenger && this.ready(avenger)) this.aug[avenger].revenge = true;
+          if (avenger && this.ready(avenger, 'revenge')) this.augOf(avenger, 'revenge').revenge = true;
         }
       }
     }
@@ -461,8 +509,8 @@ class Game {
     // 5) 추가 던지기
     if (captured) {
       this.bonus += 1;
-      if (this.has(pid, 'hunter') && this.ready(pid)) {
-        this.fire(pid);
+      if (this.has(pid, 'hunter') && this.ready(pid, 'hunter')) {
+        this.fire(pid, 'hunter');
         this.bonus += 1;
         notes.push('🏹 사냥꾼! 두 번 더');
       }
@@ -471,8 +519,8 @@ class Game {
       this.bonus++;
       notes.push('🏁 마무리! 한 번 더');
     }
-    if (joins && this.has(pid, 'piggyback') && this.ready(pid)) {
-      this.fire(pid);
+    if (joins && this.has(pid, 'piggyback') && this.ready(pid, 'piggyback')) {
+      this.fire(pid, 'piggyback');
       this.bonus++;
       notes.push('🤝 업기 달인! 한 번 더');
     }
@@ -570,12 +618,12 @@ class Game {
   }
 
   // ---------- 능동 증강 ----------
-  canUse(pid) {
+  canUse(pid, id) {
     if (!this.augMode || pid !== this.current) return false;
-    const a = this.aug[pid];
-    const def = a && AUG_BY_ID[a.id];
+    const a = this.augOf(pid, id);
+    const def = a && AUG_BY_ID[id];
     if (!def || def.kind !== 'active' || a.charges <= 0) return false;
-    switch (def.id) {
+    switch (id) {
       case 'reroll': return this.phase === 'move' && this.pending.length > 0;
       case 'choose': return this.phase === 'throw';
       case 'jinx': return (this.phase === 'throw' || this.phase === 'move') && !!this.jinxTarget(pid);
@@ -611,13 +659,13 @@ class Game {
     return out;
   }
 
-  useAbility(pid, choice) {
+  useAbility(pid, id, choice) {
     if (!this.augMode) throw new Error('증강전이 아닙니다.');
     if (pid !== this.current) throw new Error('내 차례에만 쓸 수 있습니다.');
-    if (!this.canUse(pid)) throw new Error('지금은 쓸 수 없습니다.');
-    const a = this.aug[pid];
+    if (!this.canUse(pid, id)) throw new Error('지금은 쓸 수 없습니다.');
+    const a = this.augOf(pid, id);
     const name = this.names[pid];
-    switch (a.id) {
+    switch (id) {
       case 'reroll': {
         a.charges--;
         const old = this.pending.pop();
@@ -677,25 +725,27 @@ class Game {
   /** 자동 진행(접속이 끊긴 플레이어 대신). 잡기 > 완주 > 업기 > 가장 멀리. */
   autoStep() {
     if (this.phase === 'draft') {
-      const pid = this.order.find((p) => !this.aug[p]);
+      const pid = this.drafters[0];
       return this.pick(pid, this.offers[pid][0]);
     }
     const pid = this.current;
-    if (this.canUse(pid)) {
-      const id = this.aug[pid].id;
-      if (id === 'choose') return this.useAbility(pid, 4);
-      if (id === 'jinx' || id === 'gust') return this.useAbility(pid, null);
-      if (id === 'reroll' && Math.max(...this.pending) <= 1) return this.useAbility(pid, null);
+    for (const a of this.aug[pid] ?? []) {
+      if (!this.canUse(pid, a.id)) continue;
+      if (a.id === 'choose') return this.useAbility(pid, a.id, 4);
+      if (a.id === 'jinx' || a.id === 'gust') return this.useAbility(pid, a.id, null);
+      if (a.id === 'reroll' && Math.max(...this.pending) <= 1) return this.useAbility(pid, a.id, null);
     }
     this.timeoutStep();
   }
 
   toJSON() {
     const augView = {};
-    for (const [pid, a] of Object.entries(this.aug)) {
-      const cd = AUG_BY_ID[a.id].cooldown;
-      const rest = cd && a.lastFired != null ? Math.max(0, cd - (a.turns - a.lastFired)) : 0;
-      augView[pid] = { id: a.id, charges: a.charges, turns: a.turns, rest, canUse: this.canUse(pid) };
+    for (const [pid, list] of Object.entries(this.aug)) {
+      augView[pid] = list.map((a) => {
+        const cd = AUG_BY_ID[a.id].cooldown;
+        const rest = cd && a.lastFired != null ? Math.max(0, cd - (a.turns - a.lastFired)) : 0;
+        return { id: a.id, charges: a.charges, turns: a.turns, rest, canUse: this.canUse(pid, a.id) };
+      });
     }
     return {
       order: this.order,
@@ -724,7 +774,11 @@ class Game {
         augDefs: AUGMENTS,
         tileDefs: TILES,
         aug: augView,
-        picked: Object.fromEntries(this.order.map((p) => [p, !!this.aug[p]])),
+        drafters: this.drafters,
+        initialDraft: this.initialDraft,
+        draftTurns: DRAFT_TURNS,
+        turnsOf: this.turnsOf,
+        picked: Object.fromEntries(this.order.map((p) => [p, !this.drafters.includes(p)])),
         offers: this.phase === 'draft' ? this.offers : {},
         tiles: this.tiles,
         jinxed: [...this.jinxed],
