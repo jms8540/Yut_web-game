@@ -16,6 +16,9 @@
   let seenThrow = 0;
   let seenMove = 0;
   let seenRank = 0;
+  let lastGameNo = null;
+  let dismissedGameNo = null; // 결과를 보고 대기실로 돌아간 판 번호 (나만)
+  let deadline = null; // 이번 차례 제한 시간 (내 시계 기준)
   const MEDAL = ['🥇', '🥈', '🥉'];
   let boardBuilt = false;
   let animating = null;
@@ -44,6 +47,7 @@
   socket.on('error_msg', toast);
   socket.on('room', (r) => {
     room = r;
+    deadline = r && r.deadlineIn != null ? Date.now() + r.deadlineIn : null;
     if (r) history.replaceState(null, '', `?room=${r.code}`);
     render();
   });
@@ -97,10 +101,16 @@
   $('#btn-leave').onclick = leave;
   $('#btn-quit').onclick = () => confirm('판에서 나가면 남은 차례는 자동으로 진행됩니다. 나갈까요?') && leave();
   $('#btn-start').onclick = () => socket.emit('start');
-  $('#btn-again').onclick = () => socket.emit('lobby');
+  // 결과 화면: 누구나 대기실로 돌아가거나 방을 나갈 수 있다
+  $('#btn-again').onclick = () => {
+    dismissedGameNo = room.gameNo;
+    render();
+  };
+  $('#btn-exit').onclick = leave;
 
   function renderRoom() {
     show('screen-room');
+    const roster = room.players.filter((p) => !p.left);
     const isHost = room.hostId === me;
     $('#room-code').textContent = room.code;
     const team = room.mode === 'team';
@@ -134,7 +144,7 @@
     };
     if (team) {
       room.teams.forEach((t, ti) => {
-        const members = room.players.filter((p) => p.team === ti);
+        const members = roster.filter((p) => p.team === ti);
         const head = document.createElement('li');
         head.className = 'team-head' + (members.length > 2 ? ' over' : '');
         head.style.setProperty('--c', COLOR[t.color]);
@@ -144,7 +154,7 @@
         for (let i = members.length; i < 2; i++) ul.appendChild(empty());
       });
     } else {
-      for (let i = 0; i < 4; i++) ul.appendChild(room.players[i] ? row(room.players[i]) : empty());
+      for (let i = 0; i < 4; i++) ul.appendChild(roster[i] ? row(roster[i]) : empty());
     }
 
     const ruleSeg = $('#rule');
@@ -187,12 +197,12 @@
       b.onclick = () => socket.emit('settings', { pieceCount: n });
       seg.appendChild(b);
     }
-    const balanced = !team || [0, 1].every((ti) => room.players.filter((p) => p.team === ti).length === 2);
-    const enough = team ? room.players.length === 4 : room.players.length >= 2;
+    const balanced = !team || [0, 1].every((ti) => roster.filter((p) => p.team === ti).length === 2);
+    const enough = team ? roster.length === 4 : roster.length >= 2;
     $('#btn-start').disabled = !isHost || !enough || !balanced;
     $('#room-hint').textContent = !enough
       ? team
-        ? `팀전은 4명이 필요해요. (${room.players.length}/4) 방 번호나 초대 링크를 알려 주세요.`
+        ? `팀전은 4명이 필요해요. (${roster.length}/4) 방 번호나 초대 링크를 알려 주세요.`
         : '함께할 사람을 기다리는 중… 방 번호나 초대 링크를 알려 주세요.'
       : !balanced
         ? '팀을 2명씩 맞춰 주세요.'
@@ -279,7 +289,6 @@
           : `${g.sideNames[g.winner]} 승리`;
         rankList.classList.add('hidden');
       }
-      $('#btn-again').classList.toggle('hidden', room.hostId !== me);
     } else {
       $('#win').classList.add('hidden');
       overPlayed = false;
@@ -760,6 +769,34 @@
     inp.value = '';
   });
 
+  // ---------- 제한 시간 ----------
+  function tickTimer() {
+    const g = room?.game;
+    const box = $('#timer');
+    const dt = $('#draft-timer');
+    const active = g && deadline && g.phase !== 'over';
+    if (!active) {
+      box.classList.add('hidden');
+      dt.textContent = '';
+      return;
+    }
+    const left = Math.max(0, deadline - Date.now());
+    const secs = Math.ceil(left / 1000);
+    if (g.phase === 'draft') {
+      dt.textContent = g.picked?.[me] ? '' : `⏱ ${secs}초 안에 고르지 않으면 첫 번째 카드로 정해져요`;
+      dt.classList.toggle('urgent', secs <= 5);
+      box.classList.add('hidden');
+      return;
+    }
+    const mine = g.current === me;
+    box.classList.remove('hidden');
+    box.classList.toggle('mine', mine);
+    box.classList.toggle('urgent', mine && secs <= 3);
+    box.querySelector('.timer-bar').style.transform = `scaleX(${Math.min(1, left / (room.turnMs || 10000))})`;
+    box.querySelector('.timer-t').textContent = mine ? `${secs}초 안에 ${g.phase === 'throw' ? '던지세요' : '옮기세요'}` : `${secs}초`;
+  }
+  setInterval(tickTimer, 100);
+
   // ---------- 진입 ----------
   function render() {
     if (!room) {
@@ -767,9 +804,17 @@
       boardBuilt = false;
       return;
     }
-    if (!room.game) {
+    if (room.gameNo !== lastGameNo) {
+      // 새 판: 애니메이션 기록 초기화
+      lastGameNo = room.gameNo;
       seenThrow = seenMove = seenRank = 0;
       $('#sticks').innerHTML = '';
+    }
+    const g = room.game;
+    // 끝난 판: 결과를 닫았거나, 끝난 뒤에 새로 들어온 사람은 대기실을 본다
+    const inLobby = !g || (g.phase === 'over' && (dismissedGameNo === room.gameNo || !g.order.includes(me)));
+    if (inLobby) {
+      $('#win').classList.add('hidden');
       return renderRoom();
     }
     renderGame();

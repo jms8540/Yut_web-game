@@ -510,3 +510,23 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 .tip.bad b { color: #ff9a9a; }
 .tip.good b { color: #c6ff3d; }
 .tip.show { opacity: 1; transform: none; }
+
+/* ---------- 결과 화면 버튼 ---------- */
+.win-actions { display: flex; gap: 0.6rem; justify-content: center; }
+.win-actions .btn { min-width: 7.5rem; }
+
+/* ---------- 제한 시간 ---------- */
+.timer {
+  position: relative; height: 26px; border-radius: 999px; background: var(--surface-2); overflow: hidden;
+  display: grid; place-items: center;
+}
+.timer-bar {
+  position: absolute; inset: 0; background: var(--dashed); transform-origin: left center; transition: transform 0.1s linear;
+}
+.timer.mine .timer-bar { background: var(--accent); }
+.timer.urgent .timer-bar { background: var(--danger); }
+.timer-t { position: relative; font-size: 0.78rem; font-weight: 800; letter-spacing: -0.01em; }
+.timer.urgent .timer-t { color: var(--danger); animation: tick 0.5s ease-in-out infinite alternate; }
+@keyframes tick { to { transform: scale(1.08); } }
+.draft-timer { margin-top: 0.5rem; font-size: 0.85rem; font-weight: 700; color: var(--ink-soft); min-height: 1.2em; }
+.draft-timer.urgent { color: var(--danger); }
