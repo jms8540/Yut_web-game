@@ -10,6 +10,10 @@ const { Game } = require('./game');
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_PLAYERS = 4;
 const COLORS = ['red', 'blue', 'yellow', 'green'];
+const TEAMS = [
+  { side: 'team0', name: '홍팀', color: 'red' },
+  { side: 'team1', name: '청팀', color: 'blue' },
+];
 const AWAY_GRACE_MS = 10_000; // 접속이 끊긴 플레이어 차례를 자동 진행하기 전 대기 시간
 const AUTO_STEP_MS = 1_200;
 const EMPTY_ROOM_TTL_MS = 10 * 60_000;
@@ -35,15 +39,55 @@ function newCode() {
   return code;
 }
 
+const colorOf = (room, p) => (room.mode === 'team' ? TEAMS[p.team].color : p.color);
+
 function view(room) {
+  let game = null;
+  if (room.game) {
+    game = room.game.toJSON();
+    // 편 색: 팀전은 팀 색, 개인전은 그 사람 색
+    game.sideColors = Object.fromEntries(
+      game.sides.map((sid) => {
+        const team = TEAMS.find((t) => t.side === sid);
+        return [sid, team ? team.color : room.players.find((p) => p.id === sid)?.color ?? 'red'];
+      }),
+    );
+  }
   return {
     code: room.code,
     hostId: room.hostId,
+    mode: room.mode,
+    teams: TEAMS.map(({ name, color }) => ({ name, color })),
     pieceCount: room.pieceCount,
-    players: room.players.map((p) => ({ id: p.id, name: p.name, color: p.color, connected: p.connected, left: p.left })),
+    players: room.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      color: colorOf(room, p),
+      team: p.team,
+      connected: p.connected,
+      left: p.left,
+    })),
     chat: room.chat.slice(-50),
-    game: room.game ? room.game.toJSON() : null,
+    game,
   };
+}
+
+/** 인원이 적은 팀 번호 */
+function smallerTeam(room) {
+  const n0 = room.players.filter((p) => p.team === 0).length;
+  const n1 = room.players.filter((p) => p.team === 1).length;
+  return n1 < n0 ? 1 : 0;
+}
+
+/** 시작 순서와 편 정보. 팀전은 홍1 → 청1 → 홍2 → 청2 */
+function lineup(room) {
+  if (room.mode !== 'team') return { players: room.players.map((p) => ({ id: p.id, name: p.name })), sideNames: {} };
+  const t0 = room.players.filter((p) => p.team === 0);
+  const t1 = room.players.filter((p) => p.team === 1);
+  if (t0.length !== 2 || t1.length !== 2) throw new Error('팀전은 2명씩 두 팀이 맞아야 시작할 수 있습니다.');
+  const players = [t0[0], t1[0], t0[1], t1[1]].map((p) => ({ id: p.id, name: p.name, side: TEAMS[p.team].side }));
+  const sideNames = Object.fromEntries(TEAMS.map((t) => [t.side, t.name]));
+  return { players, sideNames };
 }
 
 function broadcast(room) {
@@ -162,8 +206,8 @@ io.on('connection', (socket) => {
     name = cleanName(name);
     if (!name) return fail('이름을 입력하세요.');
     leaveRoom(socket);
-    const room = { code: newCode(), hostId: myId, pieceCount: 4, players: [], chat: [], game: null };
-    const player = { id: myId, token, name, color: COLORS[0] };
+    const room = { code: newCode(), hostId: myId, mode: 'solo', pieceCount: 4, players: [], chat: [], game: null };
+    const player = { id: myId, token, name, color: COLORS[0], team: 0 };
     room.players.push(player);
     rooms.set(room.code, room);
     tokenRoom.set(token, room.code);
@@ -183,7 +227,7 @@ io.on('connection', (socket) => {
       if (room.players.length >= MAX_PLAYERS) return fail('방이 가득 찼습니다. (최대 4명)');
       if (room.players.some((p) => p.name === name)) return fail('같은 이름이 이미 있습니다.');
       if (socket.data.code !== code) leaveRoom(socket);
-      player = { id: myId, token, name, color: pickColor(room) };
+      player = { id: myId, token, name, color: pickColor(room), team: smallerTeam(room) };
       room.players.push(player);
       tokenRoom.set(token, code);
     }
@@ -196,13 +240,30 @@ io.on('connection', (socket) => {
     socket.emit('room', null);
   });
 
-  on('settings', ({ pieceCount }) => {
+  on('settings', ({ pieceCount, mode }) => {
     const { room } = ctx();
     if (!room || room.hostId !== myId) return fail('방장만 바꿀 수 있습니다.');
     if (room.game && room.game.phase !== 'over') return;
-    const n = Number(pieceCount);
-    if (![2, 3, 4].includes(n)) return;
-    room.pieceCount = n;
+    if (pieceCount !== undefined) {
+      const n = Number(pieceCount);
+      if ([2, 3, 4].includes(n)) room.pieceCount = n;
+    }
+    if ((mode === 'solo' || mode === 'team') && mode !== room.mode) {
+      room.mode = mode;
+      // 팀전으로 바꾸면 들어온 순서대로 번갈아 배정
+      if (mode === 'team') room.players.forEach((p, i) => (p.team = i % 2));
+    }
+    broadcast(room);
+  });
+
+  on('team', ({ playerId }) => {
+    const { room, player } = ctx();
+    if (!room || !player || room.mode !== 'team') return;
+    if (room.game && room.game.phase !== 'over') return;
+    const target = room.players.find((p) => p.id === (playerId ?? myId));
+    if (!target) return;
+    if (target !== player && room.hostId !== myId) return fail('다른 사람의 팀은 방장만 바꿀 수 있습니다.');
+    target.team = 1 - target.team;
     broadcast(room);
   });
 
@@ -212,7 +273,8 @@ io.on('connection', (socket) => {
     if (room.game && room.game.phase !== 'over') return;
     room.players = room.players.filter((p) => !p.left);
     if (room.players.length < 2) return fail('2명 이상 모여야 시작할 수 있습니다.');
-    room.game = new Game(room.players, room.pieceCount);
+    const { players, sideNames } = lineup(room);
+    room.game = new Game(players, room.pieceCount, { sideNames });
     broadcast(room);
   });
 

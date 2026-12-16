@@ -87,24 +87,31 @@ function throwSticks(rng = Math.random) {
 
 class Game {
   /**
-   * @param {{id:string,name:string}[]} players 차례 순서대로
-   * @param {number} pieceCount 1인당 말 개수
+   * 말은 "편(side)" 단위로 가진다. 개인전은 사람마다 편 하나, 팀전은 팀원이 한 편의 말을 함께 쓴다.
+   * @param {{id:string,name:string,side?:string}[]} players 차례 순서대로
+   * @param {number} pieceCount 편당 말 개수
+   * @param {{rng?:()=>number, sideNames?:Record<string,string>}} [opts]
    */
-  constructor(players, pieceCount = 4, rng = Math.random) {
+  constructor(players, pieceCount = 4, opts = {}) {
+    if (typeof opts === 'function') opts = { rng: opts };
     this.order = players.map((p) => p.id);
     this.names = Object.fromEntries(players.map((p) => [p.id, p.name]));
+    this.sideOf = Object.fromEntries(players.map((p) => [p.id, p.side ?? p.id]));
+    this.sides = [...new Set(this.order.map((id) => this.sideOf[id]))];
+    this.sideNames = { ...Object.fromEntries(players.map((p) => [this.sideOf[p.id], `${p.name} 님`])), ...opts.sideNames };
     this.pieceCount = pieceCount;
-    this.rng = rng;
+    this.rng = opts.rng ?? Math.random;
     this.pieces = {};
-    for (const id of this.order) {
-      this.pieces[id] = Array.from({ length: pieceCount }, () => ({ pos: HOME, trail: [] }));
+    for (const side of this.sides) {
+      this.pieces[side] = Array.from({ length: pieceCount }, () => ({ pos: HOME, trail: [] }));
     }
     this.turn = 0;
     this.phase = 'throw'; // throw | move | over
     this.pending = [];
     this.lastThrow = null;
     this.lastMove = null;
-    this.winner = null;
+    this.winner = null; // 이긴 편
+    this.winners = []; // 이긴 편의 플레이어들
     this.seq = 0;
     this.log = [];
     this.say(`${this.names[this.current]} 님부터 시작합니다.`);
@@ -114,6 +121,11 @@ class Game {
     return this.order[this.turn];
   }
 
+  /** 현재 차례인 사람의 편 */
+  get side() {
+    return this.sideOf[this.current];
+  }
+
   say(text) {
     this.log.push({ t: Date.now(), text });
     if (this.log.length > 100) this.log.shift();
@@ -121,8 +133,8 @@ class Game {
 
   legalMoves() {
     if (this.phase !== 'move') return [];
-    const pid = this.current;
-    const mine = this.pieces[pid];
+    const side = this.side;
+    const mine = this.pieces[side];
     const moves = [];
     this.pending.forEach((r, ri) => {
       const seen = new Set();
@@ -135,9 +147,9 @@ class Game {
         let captures = 0;
         let joins = false;
         if (sim.dest !== DONE) {
-          for (const oid of this.order) {
-            const n = this.pieces[oid].filter((q) => q.pos === sim.dest).length;
-            if (oid === pid) joins = n > 0;
+          for (const sid of this.sides) {
+            const n = this.pieces[sid].filter((q) => q.pos === sim.dest).length;
+            if (sid === side) joins = n > 0;
             else captures += n;
           }
         }
@@ -170,7 +182,8 @@ class Game {
     const m = this.legalMoves().find((x) => x.resultIndex === resultIndex && x.from === from);
     if (!m) throw new Error('그렇게 움직일 수 없습니다.');
 
-    const mine = this.pieces[pid];
+    const side = this.side;
+    const mine = this.pieces[side];
     const group = from === HOME ? [mine.find((p) => p.pos === HOME)] : mine.filter((p) => p.pos === from);
     const sim = simulate(group[0], m.result);
     for (const p of group) {
@@ -181,9 +194,9 @@ class Game {
 
     let captured = 0;
     if (sim.dest !== DONE) {
-      for (const oid of this.order) {
-        if (oid === pid) continue;
-        for (const q of this.pieces[oid]) {
+      for (const sid of this.sides) {
+        if (sid === side) continue;
+        for (const q of this.pieces[sid]) {
           if (q.pos === sim.dest) {
             q.pos = HOME;
             q.trail = [];
@@ -201,13 +214,14 @@ class Game {
     else if (m.joins) this.say(`${who}: ${rname}(으)로 말을 업었습니다.`);
     else this.say(`${who}: ${rname}(으)로 이동`);
 
-    this.lastMove = { by: pid, from, dest: sim.dest, path: m.path, count: group.length, captured, seq: ++this.seq };
+    this.lastMove = { by: pid, side, from, dest: sim.dest, path: m.path, count: group.length, captured, seq: ++this.seq };
 
     if (mine.every((p) => p.pos === DONE)) {
       this.phase = 'over';
-      this.winner = pid;
+      this.winner = side;
+      this.winners = this.order.filter((id) => this.sideOf[id] === side);
       this.pending = [];
-      this.say(`🎉 ${who} 님 승리!`);
+      this.say(`🎉 ${this.sideNames[side]} 승리!`);
       return;
     }
     if (captured) {
@@ -220,7 +234,7 @@ class Game {
   /** 쓸 수 없는 결과(판에 말 없는 빽도)를 버리고, 남은 게 없으면 차례 넘김 */
   settle() {
     if (this.phase !== 'move') return;
-    const onBoard = this.pieces[this.current].some((p) => p.pos !== HOME && p.pos !== DONE);
+    const onBoard = this.pieces[this.side].some((p) => p.pos !== HOME && p.pos !== DONE);
     const before = this.pending.length;
     this.pending = this.pending.filter((r) => r > 0 || onBoard);
     if (this.pending.length < before) this.say('판 위에 말이 없어 빽도는 버립니다.');
@@ -247,14 +261,19 @@ class Game {
   toJSON() {
     return {
       order: this.order,
+      sides: this.sides,
+      sideOf: this.sideOf,
+      sideNames: this.sideNames,
       pieceCount: this.pieceCount,
-      pieces: Object.fromEntries(Object.entries(this.pieces).map(([id, ps]) => [id, ps.map((p) => p.pos)])),
+      pieces: Object.fromEntries(Object.entries(this.pieces).map(([sid, ps]) => [sid, ps.map((p) => p.pos)])),
       current: this.current,
+      side: this.side,
       phase: this.phase,
       pending: this.pending,
       lastThrow: this.lastThrow,
       lastMove: this.lastMove,
       winner: this.winner,
+      winners: this.winners,
       legalMoves: this.legalMoves(),
       log: this.log.slice(-40),
     };

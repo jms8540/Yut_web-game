@@ -82,7 +82,7 @@ test('잡기: 상대 말은 집으로, 한 번 더 던짐', () => {
 });
 
 test('판에 말이 없을 때 빽도는 버리고 차례 넘김', () => {
-  const g = new Game(P, 4, () => 0.99); // 0번 가락만 배가 되도록 아래에서 조작
+  const g = new Game(P, 4);
   let i = 0;
   g.rng = () => (i++ % 4 === 0 ? 0.1 : 0.9); // 0번=배, 나머지=등 → 빽도
   g.throw('a');
@@ -125,6 +125,70 @@ test('다른 사람 차례에는 행동 불가', () => {
 test('자동 진행으로 게임이 끝까지 돈다', () => {
   for (let k = 0; k < 50; k++) {
     const g = new Game([...P, { id: 'c', name: 'C' }], 4);
+    let steps = 0;
+    while (g.phase !== 'over' && steps++ < 5000) g.autoStep();
+    assert.equal(g.phase, 'over');
+  }
+});
+
+// ---------- 팀전 ----------
+const TEAM = [
+  { id: 'a1', name: 'A1', side: 'team0' },
+  { id: 'b1', name: 'B1', side: 'team1' },
+  { id: 'a2', name: 'A2', side: 'team0' },
+  { id: 'b2', name: 'B2', side: 'team1' },
+];
+const teamGame = (n = 4) => new Game(TEAM, n, { sideNames: { team0: '홍팀', team1: '청팀' } });
+
+test('팀전: 편마다 말 한 벌, 차례는 번갈아', () => {
+  const g = teamGame();
+  assert.deepEqual(Object.keys(g.pieces), ['team0', 'team1']);
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    seen.push(g.current);
+    g.nextTurn();
+  }
+  assert.deepEqual(seen, ['a1', 'b1', 'a2', 'b2']);
+});
+
+test('팀전: 팀원이 놓은 말을 내가 옮기고, 팀원 말과 업힌다', () => {
+  const g = teamGame();
+  g.turn = 2; // a2 차례
+  g.pieces.team0[0] = piece(3, [1, 2, 3]); // a1이 놓아둔 말
+  g.pieces.team0[1] = piece(5, [1, 2, 3, 4, 5]);
+  give(g, 2);
+  const m = g.legalMoves().find((x) => x.from === 3);
+  assert.ok(m.joins);
+  g.move('a2', 0, 3);
+  assert.deepEqual(g.pieces.team0.slice(0, 2).map((p) => p.pos), [5, 5]);
+});
+
+test('팀전: 상대 팀 말만 잡고, 상대 팀원은 내 팀 말을 못 움직임', () => {
+  const g = teamGame();
+  g.pieces.team0[0] = piece(2, [1, 2]);
+  g.pieces.team1[0] = piece(4, [1, 2, 3, 4]);
+  give(g, 2);
+  assert.throws(() => g.move('a2', 0, 2), /차례/);
+  g.move('a1', 0, 2);
+  assert.equal(g.pieces.team1[0].pos, HOME);
+  assert.equal(g.current, 'a1');
+  assert.equal(g.phase, 'throw');
+});
+
+test('팀전: 편의 말이 모두 나면 팀원 둘 다 승리', () => {
+  const g = teamGame(2);
+  g.pieces.team0[0] = piece(DONE, []);
+  g.pieces.team0[1] = piece(19, [19]);
+  give(g, 2);
+  g.move('a1', 0, 19);
+  assert.equal(g.winner, 'team0');
+  assert.deepEqual(g.winners, ['a1', 'a2']);
+  assert.match(g.log.at(-1).text, /홍팀 승리/);
+});
+
+test('팀전: 자동 진행으로 끝까지 돈다', () => {
+  for (let k = 0; k < 30; k++) {
+    const g = teamGame();
     let steps = 0;
     while (g.phase !== 'over' && steps++ < 5000) g.autoStep();
     assert.equal(g.phase, 'over');
