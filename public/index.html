@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>윷놀이 · 함께 노는 판</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Song+Myung&display=swap" rel="stylesheet" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2218%22 fill=%22%23b5321f%22/%3E%3Ctext x=%2250%22 y=%2272%22 font-size=%2264%22 text-anchor=%22middle%22 fill=%22%23fff3e0%22%3E%E6%9F%B6%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 첫 화면 -->
+  <section id="screen-home" class="screen">
+    <div class="home-card">
+      <div class="seal">柶</div>
+      <h1 class="title">윷놀이</h1>
+      <p class="subtitle">벗과 함께 던지고, 업고, 잡는 판</p>
+      <label class="field">
+        <span>이름</span>
+        <input id="name" maxlength="12" placeholder="이름을 적어 주세요" autocomplete="nickname" />
+      </label>
+      <button id="btn-create" class="btn primary">새 판 벌이기</button>
+      <div class="divider"><span>또는</span></div>
+      <div class="join-row">
+        <input id="code" maxlength="4" placeholder="방 번호" autocomplete="off" />
+        <button id="btn-join" class="btn">들어가기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 대기실 -->
+  <section id="screen-room" class="screen hidden">
+    <div class="room-card">
+      <header class="room-head">
+        <div>
+          <div class="label">방 번호</div>
+          <div id="room-code" class="room-code"></div>
+        </div>
+        <button id="btn-copy" class="btn small">초대 링크 복사</button>
+      </header>
+      <ul id="room-players" class="room-players"></ul>
+      <div class="room-settings">
+        <span>말 개수</span>
+        <div id="piece-count" class="seg"></div>
+      </div>
+      <p id="room-hint" class="hint"></p>
+      <div class="room-actions">
+        <button id="btn-leave" class="btn ghost">나가기</button>
+        <button id="btn-start" class="btn primary">판 시작</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 게임 -->
+  <section id="screen-game" class="screen hidden">
+    <main class="game">
+      <div class="board-wrap">
+        <svg id="board" viewBox="0 0 640 640" aria-label="윷판"></svg>
+        <div id="banner" class="banner"></div>
+      </div>
+      <aside class="side">
+        <div id="players" class="players"></div>
+
+        <div class="throw-box">
+          <div id="sticks" class="sticks"></div>
+          <div id="turn-msg" class="turn-msg"></div>
+          <div id="pending" class="pending"></div>
+          <button id="btn-throw" class="btn primary big">윷 던지기</button>
+        </div>
+
+        <div class="feed-box">
+          <div id="feed" class="feed"></div>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" maxlength="200" placeholder="한마디…" autocomplete="off" />
+            <button class="btn small">보내기</button>
+          </form>
+        </div>
+        <button id="btn-quit" class="btn ghost small quit">판에서 나가기</button>
+      </aside>
+    </main>
+
+    <div id="win" class="overlay hidden">
+      <div class="win-card">
+        <div class="seal big">勝</div>
+        <h2 id="win-text"></h2>
+        <button id="btn-again" class="btn primary">대기실로</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="board.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>

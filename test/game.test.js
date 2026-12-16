@@ -1,0 +1,132 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Game, simulate, throwSticks, HOME, DONE } = require('../server/game');
+
+const P = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+const piece = (pos, trail = pos === HOME ? [] : [pos]) => ({ pos, trail });
+
+/** 원하는 결과만 나오게 강제로 넣는 헬퍼 */
+function give(g, ...results) {
+  g.pending = results;
+  g.phase = 'move';
+}
+
+test('출발: 도는 1번, 모는 5번(모서리)', () => {
+  assert.equal(simulate(piece(HOME), 1).dest, 1);
+  assert.equal(simulate(piece(HOME), 5).dest, 5);
+});
+
+test('모서리에서 출발하면 지름길', () => {
+  assert.deepEqual(simulate(piece(5), 3).path, [20, 21, 22]);
+  assert.deepEqual(simulate(piece(10), 3).path, [25, 26, 22]);
+});
+
+test('모서리를 지나가기만 하면 바깥길', () => {
+  assert.deepEqual(simulate(piece(4), 3).path, [5, 6, 7]);
+});
+
+test('방(22)에 멈췄다 출발하면 참먹이 방향', () => {
+  assert.deepEqual(simulate(piece(22, [20, 21, 22]), 3).path, [27, 28, 0]);
+});
+
+test('방을 지나가면 들어온 방향 그대로', () => {
+  assert.deepEqual(simulate(piece(21, [20, 21]), 3).path, [22, 23, 24]);
+  assert.deepEqual(simulate(piece(26, [25, 26]), 3).path, [22, 27, 28]);
+});
+
+test('참먹이를 지나면 완주, 정확히 멈추면 판에 남음', () => {
+  assert.equal(simulate(piece(18), 2).dest, 0);
+  assert.equal(simulate(piece(18), 3).dest, DONE);
+  assert.equal(simulate(piece(0, [19, 0]), 1).dest, DONE);
+  assert.equal(simulate(piece(28, [27, 28]), 2).dest, DONE);
+});
+
+test('빽도는 온 길로 한 칸 뒤로', () => {
+  assert.equal(simulate(piece(23, [20, 21, 22, 23]), -1).dest, 22);
+  assert.equal(simulate(piece(22, [25, 26, 22]), -1).dest, 26);
+  assert.equal(simulate(piece(1, [1]), -1).dest, 0);
+  assert.equal(simulate(piece(20, [5, 20]), -1).dest, 5);
+});
+
+test('윷가락 결과 분포가 합리적', () => {
+  const counts = {};
+  for (let i = 0; i < 20000; i++) {
+    const r = throwSticks().result;
+    counts[r] = (counts[r] || 0) + 1;
+  }
+  for (const r of [-1, 1, 2, 3, 4, 5]) assert.ok(counts[r] > 0, `결과 ${r} 안 나옴`);
+  assert.ok(counts[2] > counts[5] && counts[3] > counts[4]);
+});
+
+test('업기: 같은 칸 내 말은 함께 이동', () => {
+  const g = new Game(P, 4);
+  g.pieces.a[0] = piece(3, [1, 2, 3]);
+  g.pieces.a[1] = piece(3, [1, 2, 3]);
+  give(g, 2);
+  g.move('a', 0, 3);
+  assert.deepEqual(g.pieces.a.map((p) => p.pos), [5, 5, HOME, HOME]);
+  assert.equal(g.current, 'b');
+});
+
+test('잡기: 상대 말은 집으로, 한 번 더 던짐', () => {
+  const g = new Game(P, 4);
+  g.pieces.a[0] = piece(2, [1, 2]);
+  g.pieces.b[0] = piece(4, [1, 2, 3, 4]);
+  g.pieces.b[1] = piece(4, [1, 2, 3, 4]);
+  give(g, 2);
+  g.move('a', 0, 2);
+  assert.deepEqual(g.pieces.b.map((p) => p.pos), [HOME, HOME, HOME, HOME]);
+  assert.equal(g.current, 'a');
+  assert.equal(g.phase, 'throw');
+});
+
+test('판에 말이 없을 때 빽도는 버리고 차례 넘김', () => {
+  const g = new Game(P, 4, () => 0.99); // 0번 가락만 배가 되도록 아래에서 조작
+  let i = 0;
+  g.rng = () => (i++ % 4 === 0 ? 0.1 : 0.9); // 0번=배, 나머지=등 → 빽도
+  g.throw('a');
+  assert.equal(g.current, 'b');
+  assert.equal(g.phase, 'throw');
+});
+
+test('윷/모는 한 번 더, 모은 결과를 골라 쓰기', () => {
+  const g = new Game(P, 4);
+  let seq = [0.9, 0.9, 0.9, 0.9, /* 모 */ 0.1, 0.1, 0.9, 0.9 /* 개 */];
+  let i = 0;
+  g.rng = () => seq[i++];
+  g.throw('a');
+  assert.equal(g.phase, 'throw');
+  g.throw('a');
+  assert.equal(g.phase, 'move');
+  assert.deepEqual(g.pending, [5, 2]);
+  g.move('a', 1, HOME); // 개 먼저
+  assert.equal(g.pieces.a[0].pos, 2);
+  g.move('a', 0, 2); // 모
+  assert.equal(g.pieces.a[0].pos, 7);
+  assert.equal(g.current, 'b');
+});
+
+test('모든 말 완주 시 승리', () => {
+  const g = new Game(P, 2);
+  g.pieces.a[0] = piece(DONE, []);
+  g.pieces.a[1] = piece(19, [19]);
+  give(g, 2);
+  g.move('a', 0, 19);
+  assert.equal(g.phase, 'over');
+  assert.equal(g.winner, 'a');
+});
+
+test('다른 사람 차례에는 행동 불가', () => {
+  const g = new Game(P, 4);
+  assert.throws(() => g.throw('b'));
+});
+
+test('자동 진행으로 게임이 끝까지 돈다', () => {
+  for (let k = 0; k < 50; k++) {
+    const g = new Game([...P, { id: 'c', name: 'C' }], 4);
+    let steps = 0;
+    while (g.phase !== 'over' && steps++ < 5000) g.autoStep();
+    assert.equal(g.phase, 'over');
+  }
+});
