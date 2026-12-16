@@ -335,17 +335,17 @@
         card.querySelector('.members').remove();
       }
       const augBox = card.querySelector('.augs');
-      if (g.augMode && g.phase !== 'draft') {
+      if (g.augMode && !g.initialDraft) {
         for (const id of members) {
-          const a = g.aug[id];
-          if (!a) continue;
-          const def = augDef(g, a.id);
-          const chip = document.createElement('span');
-          chip.className = 'aug-chip' + (a.charges > 0 ? ' ready' : '');
-          chip.title = `${def.name}: ${def.desc}`;
-          chip.textContent = `${def.icon} ${def.name}` + (teamSide ? ` · ${nameOf(id)}` : '') + augStatus(def, a, true);
-          if (g.jinxed.includes(id)) chip.textContent += ' 🌀';
-          augBox.appendChild(chip);
+          for (const a of g.aug[id] || []) {
+            const def = augDef(g, a.id);
+            const chip = document.createElement('span');
+            chip.className = 'aug-chip' + (a.charges > 0 ? ' ready' : '');
+            chip.title = `${def.name}: ${def.desc}`;
+            chip.textContent = `${def.icon} ${def.name}` + (teamSide ? ` · ${nameOf(id)}` : '') + augStatus(def, a, true);
+            if (g.jinxed.includes(id)) chip.textContent += ' 🌀';
+            augBox.appendChild(chip);
+          }
         }
       } else augBox.remove();
       const tray = card.querySelector('.tray');
@@ -618,44 +618,69 @@
 
   function renderMyAug(g) {
     const box = $('#my-aug');
-    const a = g.augMode && g.aug?.[me];
-    if (!a || g.phase === 'over') {
+    const list = g.augMode && g.aug?.[me];
+    if (!list?.length || g.phase === 'over') {
       box.classList.add('hidden');
       return;
     }
-    const def = augDef(g, a.id);
     box.classList.remove('hidden');
-    box.innerHTML = `
-      <div class="ma-head"><span class="ma-icon"></span><div><div class="ma-name"></div><div class="ma-state"></div></div></div>
-      <div class="ma-desc"></div>
-      <div class="ma-actions"></div>`;
-    box.querySelector('.ma-icon').textContent = def.icon;
-    box.querySelector('.ma-name').textContent = def.name;
-    box.querySelector('.ma-state').textContent = augStatus(def, a);
-    box.querySelector('.ma-desc').textContent = def.desc;
-    box.classList.toggle('ready', !!a.canUse);
-    if (def.kind !== 'active') return;
-    const actions = box.querySelector('.ma-actions');
-    const opts = def.id === 'choose' ? [[1, '도'], [2, '개'], [3, '걸'], [4, '윷']] : [[null, '능력 쓰기']];
-    for (const [choice, label] of opts) {
-      const b = document.createElement('button');
-      b.className = 'btn small' + (a.canUse ? ' primary' : '');
-      b.textContent = label;
-      b.disabled = !a.canUse;
-      b.onclick = () => socket.emit('ability', { choice });
-      actions.appendChild(b);
+    box.innerHTML = '';
+    box.classList.toggle('ready', list.some((a) => a.canUse));
+
+    // 몇 장 모았고 다음 증강은 언제인지
+    const max = 1 + g.draftTurns.length;
+    const done = g.turnsOf?.[me] ?? 0;
+    const nextAt = g.draftTurns.find((t) => t > done);
+    const head = document.createElement('div');
+    head.className = 'ma-count';
+    head.textContent = `내 증강 ${list.length}/${max}` + (list.length < max && nextAt ? ` · 내 ${nextAt}번째 차례에 한 장 더 (${nextAt - done}차례 뒤)` : '');
+    box.appendChild(head);
+
+    for (const a of list) {
+      const def = augDef(g, a.id);
+      const item = document.createElement('div');
+      item.className = 'ma-item' + (a.canUse ? ' ready' : '');
+      item.innerHTML = `
+        <div class="ma-head"><span class="ma-icon"></span><div><div class="ma-name"></div><div class="ma-state"></div></div></div>
+        <div class="ma-desc"></div>
+        <div class="ma-actions"></div>`;
+      item.querySelector('.ma-icon').textContent = def.icon;
+      item.querySelector('.ma-name').textContent = def.name;
+      item.querySelector('.ma-state').textContent = augStatus(def, a);
+      item.querySelector('.ma-desc').textContent = def.desc;
+      const actions = item.querySelector('.ma-actions');
+      if (def.kind === 'active') {
+        const opts = def.id === 'choose' ? [[1, '도'], [2, '개'], [3, '걸'], [4, '윷']] : [[null, '능력 쓰기']];
+        for (const [choice, label] of opts) {
+          const b = document.createElement('button');
+          b.className = 'btn small' + (a.canUse ? ' primary' : '');
+          b.textContent = label;
+          b.disabled = !a.canUse;
+          b.onclick = () => socket.emit('ability', { augId: a.id, choice });
+          actions.appendChild(b);
+        }
+      }
+      box.appendChild(item);
     }
   }
 
   function renderDraft(g) {
     const ov = $('#draft');
-    if (g.phase !== 'draft') {
+    const choosing = g.drafters?.includes(me);
+    // 판 도중 증강은 고르는 사람에게만 창을 띄운다 (나머지는 판을 계속 본다)
+    if (g.phase !== 'draft' || !(g.initialDraft || choosing)) {
       ov.classList.add('hidden');
       return;
     }
     ov.classList.remove('hidden');
     const mine = g.offers[me] || [];
     const picked = g.picked[me];
+    const have = g.aug[me]?.length ?? 0;
+    const max = 1 + g.draftTurns.length;
+    ov.querySelector('.draft-title').textContent = g.initialDraft ? '증강 고르기' : `증강 한 장 더 (${have + 1}/${max})`;
+    ov.querySelector('.draft-sub').textContent = g.initialDraft
+      ? `세 장 중 한 장을 골라 쓰세요. 내 ${g.draftTurns.join('·')}번째 차례에 한 장씩 더 고를 수 있어요.`
+      : '세 장 중 한 장을 골라 지금 가진 증강에 더하세요.';
     const box = $('#draft-options');
     box.innerHTML = '';
     if (!picked) {
@@ -672,10 +697,12 @@
         box.appendChild(c);
       }
     }
-    const waiting = g.order.filter((id) => !g.picked[id]).map(nameOf);
+    const waiting = g.drafters.map(nameOf);
     $('#draft-status').textContent = picked
       ? `골랐습니다! ${waiting.length ? `${waiting.join(', ')} 님을 기다리는 중…` : ''}`
-      : `${g.order.length - waiting.length}/${g.order.length}명 고름`;
+      : g.initialDraft
+        ? `${g.order.length - waiting.length}/${g.order.length}명 고름`
+        : '';
   }
 
   function pick(from) {

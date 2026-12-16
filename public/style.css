@@ -428,7 +428,10 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
   font-size: 1.6rem; line-height: 1; width: 46px; height: 46px; display: grid; place-items: center;
   background: var(--surface-2); border-radius: 14px; flex: none;
 }
-.my-aug.ready .ma-icon { background: var(--accent); }
+.ma-item.ready .ma-icon { background: var(--accent); }
+.ma-item { display: flex; flex-direction: column; gap: 0.55rem; }
+.ma-item + .ma-item { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.ma-count { font-size: 0.76rem; font-weight: 700; color: var(--ink-soft); }
 .ma-name { font-family: var(--display); font-weight: 800; font-size: 1.1rem; letter-spacing: -0.02em; }
 .ma-state { font-size: 0.76rem; color: var(--violet); font-weight: 700; }
 .ma-desc { font-size: 0.84rem; color: var(--ink-soft); line-height: 1.45; }
