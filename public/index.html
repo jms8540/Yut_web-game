@@ -43,6 +43,10 @@
       </header>
       <ul id="room-players" class="room-players"></ul>
       <div class="room-settings">
+        <span>규칙</span>
+        <div id="rule" class="seg"></div>
+      </div>
+      <div class="room-settings">
         <span>방식</span>
         <div id="mode" class="seg"></div>
       </div>
@@ -68,6 +72,8 @@
       <aside class="side">
         <div id="players" class="players"></div>
 
+        <div id="my-aug" class="my-aug hidden"></div>
+
         <div class="throw-box">
           <div id="sticks" class="sticks"></div>
           <div id="turn-msg" class="turn-msg"></div>
@@ -85,6 +91,15 @@
         <button id="btn-quit" class="btn ghost small quit">판에서 나가기</button>
       </aside>
     </main>
+
+    <div id="draft" class="overlay hidden">
+      <div class="draft-card">
+        <div class="draft-title">증강 고르기</div>
+        <p class="draft-sub">세 장 중 한 장을 골라 이번 판 내내 씁니다.</p>
+        <div id="draft-options" class="draft-options"></div>
+        <div id="draft-status" class="draft-status"></div>
+      </div>
+    </div>
 
     <div id="win" class="overlay hidden">
       <div class="win-card">

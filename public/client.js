@@ -143,6 +143,16 @@
       for (let i = 0; i < 4; i++) ul.appendChild(room.players[i] ? row(room.players[i]) : empty());
     }
 
+    const ruleSeg = $('#rule');
+    ruleSeg.innerHTML = '';
+    for (const [v, label] of [[false, '기본'], [true, '✨ 증강전']]) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.className = v === !!room.augment ? 'on' : '';
+      b.disabled = !isHost;
+      b.onclick = () => socket.emit('settings', { augment: v });
+      ruleSeg.appendChild(b);
+    }
     const modeSeg = $('#mode');
     modeSeg.innerHTML = '';
     for (const [m, label] of [['solo', '개인전'], ['team', '팀전 2:2']]) {
@@ -173,7 +183,9 @@
       : !balanced
         ? '팀을 2명씩 맞춰 주세요.'
         : isHost
-        ? '모두 모였으면 판을 시작하세요.'
+        ? room.augment
+          ? '증강전: 시작하면 각자 증강 카드를 고르고, 판에는 함정과 좋은 칸이 깔립니다.'
+          : '모두 모였으면 판을 시작하세요.'
         : '방장이 판을 시작하기를 기다리는 중…';
   }
 
@@ -202,8 +214,11 @@
 
     renderPlayers(g, legal);
     renderThrow(g, myTurn);
+    renderTiles(g);
     renderPieces(g, legal);
     renderTargets(g, legal);
+    renderMyAug(g);
+    renderDraft(g);
     renderFeed();
 
     if (g.phase === 'over') {
@@ -235,6 +250,7 @@
       card.innerHTML = `
         <div class="ptop"><span class="chip"></span><span class="pname"></span><span class="pstat"></span></div>
         <div class="members"></div>
+        <div class="augs"></div>
         <div class="tray"></div>`;
       if (teamSide) {
         card.querySelector('.pname').textContent = g.sideNames[sid] + (sid === mySide ? ' (우리 팀)' : '');
@@ -252,6 +268,20 @@
         card.querySelector('.pstat').textContent = status(p);
         card.querySelector('.members').remove();
       }
+      const augBox = card.querySelector('.augs');
+      if (g.augMode && g.phase !== 'draft') {
+        for (const id of members) {
+          const a = g.aug[id];
+          if (!a) continue;
+          const def = augDef(g, a.id);
+          const chip = document.createElement('span');
+          chip.className = 'aug-chip' + (a.charges > 0 ? ' ready' : '');
+          chip.title = `${def.name}: ${def.desc}`;
+          chip.textContent = `${def.icon} ${def.name}` + (teamSide ? ` · ${nameOf(id)}` : '') + augStatus(def, a, true);
+          if (g.jinxed.includes(id)) chip.textContent += ' 🌀';
+          augBox.appendChild(chip);
+        }
+      } else augBox.remove();
       const tray = card.querySelector('.tray');
       const homeMovable = sid === mySide && legal.some((m) => m.from === HOME);
       for (let i = 0; i < home; i++) {
@@ -302,6 +332,7 @@
     const teamGame = g.sides.length < g.order.length;
     let msg;
     if (g.phase === 'over') msg = '판이 끝났습니다.';
+    else if (g.phase === 'draft') msg = '증강을 고르는 중…';
     else if (!myTurn && teamGame && g.side === g.sideOf[me]) msg = `팀원 ${cur} 님 차례`;
     else if (!myTurn && teamGame) msg = `${g.sideNames[g.side]} · ${cur} 님 차례`;
     else if (!myTurn) msg = `${cur} 님 차례`;
@@ -357,6 +388,10 @@
         const t = token(color, n);
         t.style.transform = at(pos);
         t.dataset.from = pos;
+        if (g.stuck?.[sid]?.some((st, i) => st && g.pieces[sid][i] === pos)) {
+          t.classList.add('stuck');
+          el('text', { x: -18, y: -14, class: 'stuck-t' }, t).textContent = '🍯';
+        }
         if (legal.some((m) => m.from === pos)) {
           t.classList.add('movable');
           if (selFrom === pos) t.classList.add('selected');
@@ -367,7 +402,11 @@
     }
     if (freshMove) {
       seenMove = lm.seq;
+      const tdef = lm.tile && g.tileDefs?.[lm.tile.type];
       if (lm.captured) banner(`잡았다!`, true);
+      else if (lm.gust) banner('🌬️ 돌풍!', true);
+      else if (lm.blocked) banner(lm.blocked === 'shield' ? '🛡️ 막혔다!' : '🏯 안전지대!', true);
+      else if (tdef) banner(`${tdef.icon} ${lm.tile.ignored ? '함정 부숨!' : tdef.name + '!'}`, tdef.bad && !lm.tile.ignored);
       else if (lm.dest === DONE) banner('완주!', false);
       if (mover) animateAlong(mover, lm);
     }
@@ -410,9 +449,115 @@
     const [x, y] = POS[m.dest];
     const tg = el('g', { class: 'target', transform: `translate(${x} ${y})`, 'data-target': '1' }, tl);
     el('circle', { r: m.dest === DONE ? 26 : 28, class: 'target-ring' }, tg);
+    const tdef = m.tile && g.tileDefs?.[m.tile];
+    let label = null;
+    let warn = false;
     if (m.dest === DONE) el('text', { y: 6, class: 'target-t' }, tg).textContent = '나기';
-    else if (m.captures) el('text', { y: -36, class: 'target-t warn' }, tg).textContent = '잡기!';
-    else if (m.joins) el('text', { y: -36, class: 'target-t' }, tg).textContent = '업기';
+    else if (m.protectedBy) [label, warn] = [m.protectedBy === 'shield' ? '🛡️ 방패에 막힘' : '🏯 못 잡음', true];
+    else if (m.captures) [label, warn] = ['잡기!', true];
+    else if (tdef) [label, warn] = [`${tdef.icon} ${tdef.name}`, tdef.bad];
+    else if (m.joins) label = '업기';
+    if (label) el('text', { y: -36, class: 'target-t' + (warn ? ' warn' : '') }, tg).textContent = label;
+  }
+
+  // ---------- 증강전 ----------
+  const augDef = (g, id) => g.augDefs.find((d) => d.id === id);
+
+  /** 충전/대기 상태 문구 */
+  function augStatus(def, a, short = false) {
+    if (def.kind === 'active') {
+      if (a.charges > 0) return short ? ' ●' : '사용 가능';
+      if (!def.every) return short ? ' (사용함)' : '이미 사용함';
+      const left = def.every - (a.turns % def.every);
+      return short ? ` (${left}턴)` : `${left}턴 뒤 충전`;
+    }
+    if (def.id === 'shield') {
+      if (a.charges > 0) return short ? ' ●' : '방패 준비됨';
+      const left = def.every - (a.turns % def.every);
+      return short ? ` (${left}턴)` : `${left}턴 뒤 충전`;
+    }
+    if (def.id === 'doublethrow') {
+      const left = def.every - (a.turns % def.every);
+      return short ? ` (${left}턴)` : left === def.every ? '이번 차례 발동!' : `${left}턴 뒤 발동`;
+    }
+    if (def.cooldown && a.rest > 0) return short ? ` (쉼 ${a.rest})` : `${a.rest}턴 쉬는 중`;
+    return short ? '' : '항상 적용';
+  }
+
+  function renderTiles(g) {
+    const layer = $('#layer-tiles');
+    layer.innerHTML = '';
+    if (!g.augMode) return;
+    for (const [node, type] of Object.entries(g.tiles || {})) {
+      const def = g.tileDefs[type];
+      const [x, y] = POS[node];
+      const t = el('g', { class: 'tile ' + (def.bad ? 'bad' : 'good'), transform: `translate(${x} ${y})` }, layer);
+      el('circle', { r: 17, class: 'tile-bg' }, t);
+      el('text', { y: 6, class: 'tile-t' }, t).textContent = def.icon;
+      el('title', {}, t).textContent = `${def.name}: ${def.desc}`;
+    }
+  }
+
+  function renderMyAug(g) {
+    const box = $('#my-aug');
+    const a = g.augMode && g.aug?.[me];
+    if (!a || g.phase === 'over') {
+      box.classList.add('hidden');
+      return;
+    }
+    const def = augDef(g, a.id);
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <div class="ma-head"><span class="ma-icon"></span><div><div class="ma-name"></div><div class="ma-state"></div></div></div>
+      <div class="ma-desc"></div>
+      <div class="ma-actions"></div>`;
+    box.querySelector('.ma-icon').textContent = def.icon;
+    box.querySelector('.ma-name').textContent = def.name;
+    box.querySelector('.ma-state').textContent = augStatus(def, a);
+    box.querySelector('.ma-desc').textContent = def.desc;
+    box.classList.toggle('ready', !!a.canUse);
+    if (def.kind !== 'active') return;
+    const actions = box.querySelector('.ma-actions');
+    const opts = def.id === 'choose' ? [[1, '도'], [2, '개'], [3, '걸'], [4, '윷']] : [[null, '능력 쓰기']];
+    for (const [choice, label] of opts) {
+      const b = document.createElement('button');
+      b.className = 'btn small' + (a.canUse ? ' primary' : '');
+      b.textContent = label;
+      b.disabled = !a.canUse;
+      b.onclick = () => socket.emit('ability', { choice });
+      actions.appendChild(b);
+    }
+  }
+
+  function renderDraft(g) {
+    const ov = $('#draft');
+    if (g.phase !== 'draft') {
+      ov.classList.add('hidden');
+      return;
+    }
+    ov.classList.remove('hidden');
+    const mine = g.offers[me] || [];
+    const picked = g.picked[me];
+    const box = $('#draft-options');
+    box.innerHTML = '';
+    if (!picked) {
+      for (const id of mine) {
+        const def = augDef(g, id);
+        const c = document.createElement('button');
+        c.className = 'aug-card ' + def.kind;
+        c.innerHTML = '<div class="ac-icon"></div><div class="ac-name"></div><div class="ac-kind"></div><div class="ac-desc"></div>';
+        c.querySelector('.ac-icon').textContent = def.icon;
+        c.querySelector('.ac-name').textContent = def.name;
+        c.querySelector('.ac-kind').textContent = def.kind === 'active' ? '능동 · 눌러서 사용' : '자동 발동';
+        c.querySelector('.ac-desc').textContent = def.desc;
+        c.onclick = () => socket.emit('pick', { augId: id });
+        box.appendChild(c);
+      }
+    }
+    const waiting = g.order.filter((id) => !g.picked[id]).map(nameOf);
+    $('#draft-status').textContent = picked
+      ? `골랐습니다! ${waiting.length ? `${waiting.join(', ')} 님을 기다리는 중…` : ''}`
+      : `${g.order.length - waiting.length}/${g.order.length}명 고름`;
   }
 
   function pick(from) {

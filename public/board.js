@@ -65,6 +65,7 @@
     }
 
     // 동적 레이어
+    el('g', { id: 'layer-tiles' }, svg);
     el('g', { id: 'layer-targets' }, svg);
     el('g', { id: 'layer-path' }, svg);
     el('g', { id: 'layer-pieces' }, svg);
