@@ -570,9 +570,27 @@
     return short ? '' : '항상 적용';
   }
 
+  // 함정/좋은 칸 설명 말풍선 (마우스를 올리거나, 터치 기기에선 눌러서 보기)
+  const tip = $('#tip');
+  function showTip(tileEl, def) {
+    tip.innerHTML = '';
+    const b = document.createElement('b');
+    b.textContent = `${def.icon} ${def.name}`;
+    tip.append(b, document.createTextNode(def.desc));
+    tip.className = 'tip show ' + (def.bad ? 'bad' : 'good');
+    const r = tileEl.getBoundingClientRect();
+    const w = tip.offsetWidth;
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+    const above = r.top - tip.offsetHeight - 10 >= 8;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${above ? r.top - tip.offsetHeight - 10 : r.bottom + 10}px`;
+  }
+  const hideTip = () => tip.classList.remove('show');
+
   function renderTiles(g) {
     const layer = $('#layer-tiles');
     layer.innerHTML = '';
+    hideTip();
     if (!g.augMode) return;
     for (const [node, type] of Object.entries(g.tiles || {})) {
       const def = g.tileDefs[type];
@@ -580,7 +598,12 @@
       const t = el('g', { class: 'tile ' + (def.bad ? 'bad' : 'good'), transform: `translate(${x} ${y})` }, layer);
       el('circle', { r: 17, class: 'tile-bg' }, t);
       el('text', { y: 6, class: 'tile-t' }, t).textContent = def.icon;
-      el('title', {}, t).textContent = `${def.name}: ${def.desc}`;
+      t.addEventListener('mouseenter', () => showTip(t, def));
+      t.addEventListener('mouseleave', hideTip);
+      t.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showTip(t, def);
+      });
     }
   }
 
@@ -671,6 +694,7 @@
   }
 
   svg.addEventListener('click', onBoardClick);
+  document.addEventListener('click', hideTip);
 
   // ---------- 다크모드 ----------
   const themeBtn = $('#btn-theme');
