@@ -657,6 +657,23 @@ class Game {
     }
   }
 
+  /** 잡기 > 완주 > 업기 > 좋은 칸 > 가장 멀리 */
+  bestMove() {
+    const score = (m) =>
+      (m.protectedBy ? 0 : m.captures * 100) + (m.dest === DONE ? 50 : 0) + (m.joins ? 10 : 0) +
+      (m.tile && TILES[m.tile].bad ? -20 : m.tile ? 15 : 0) + m.steps;
+    return this.legalMoves().sort((a, b) => score(b) - score(a))[0];
+  }
+
+  /** 시간 초과: 능력은 아껴 두고 던지기/이동만 대신 한다 */
+  timeoutStep() {
+    const pid = this.current;
+    if (this.phase === 'throw') return this.throw(pid);
+    if (this.phase !== 'move') return;
+    const m = this.bestMove();
+    this.move(pid, m.resultIndex, m.from);
+  }
+
   /** 자동 진행(접속이 끊긴 플레이어 대신). 잡기 > 완주 > 업기 > 가장 멀리. */
   autoStep() {
     if (this.phase === 'draft') {
@@ -670,15 +687,7 @@ class Game {
       if (id === 'jinx' || id === 'gust') return this.useAbility(pid, null);
       if (id === 'reroll' && Math.max(...this.pending) <= 1) return this.useAbility(pid, null);
     }
-    if (this.phase === 'throw') return this.throw(pid);
-    if (this.phase !== 'move') return;
-    const moves = this.legalMoves();
-    const score = (m) =>
-      (m.protectedBy ? 0 : m.captures * 100) + (m.dest === DONE ? 50 : 0) + (m.joins ? 10 : 0) +
-      (m.tile && TILES[m.tile].bad ? -20 : m.tile ? 15 : 0) + m.steps;
-    moves.sort((a, b) => score(b) - score(a));
-    const m = moves[0];
-    this.move(pid, m.resultIndex, m.from);
+    this.timeoutStep();
   }
 
   toJSON() {

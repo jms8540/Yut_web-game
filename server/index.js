@@ -16,6 +16,8 @@ const TEAMS = [
 ];
 const AWAY_GRACE_MS = 10_000; // 접속이 끊긴 플레이어 차례를 자동 진행하기 전 대기 시간
 const AUTO_STEP_MS = 1_200;
+const TURN_MS = 10_000; // 차례마다 던지기/이동 제한 시간
+const DRAFT_MS = 20_000; // 증강 고르기 제한 시간
 const EMPTY_ROOM_TTL_MS = 2 * 60_000;
 
 const app = express();
@@ -58,6 +60,9 @@ function view(room) {
     hostId: room.hostId,
     mode: room.mode,
     augment: room.augment,
+    gameNo: room.gameNo ?? 0,
+    deadlineIn: room.deadline ? Math.max(0, room.deadline - Date.now()) : null,
+    turnMs: room.game?.phase === 'draft' ? DRAFT_MS : TURN_MS,
     untilLast: room.untilLast,
     teams: TEAMS.map(({ name, color }) => ({ name, color })),
     pieceCount: room.pieceCount,
@@ -93,38 +98,74 @@ function lineup(room) {
 }
 
 function broadcast(room) {
-  io.to(room.code).emit('room', view(room));
   scheduleAuto(room);
+  io.to(room.code).emit('room', view(room));
 }
 
+/** 접속이 끊긴 사람을 대신 움직이기까지 남은 시간 */
+function awayDelay(p) {
+  return p.left ? AUTO_STEP_MS : Math.max(AUTO_STEP_MS, AWAY_GRACE_MS - (Date.now() - (p.awaySince ?? 0)));
+}
+
+/**
+ * 제한 시간 관리.
+ * - 증강 고르기: 20초 (끊긴 사람은 더 빨리 자동 선택)
+ * - 던지기/이동: 10초. 게임 상태가 바뀔 때만 다시 10초가 된다(채팅 등으로는 초기화되지 않음)
+ * - 끊긴 사람 차례: 기존처럼 잠시 기다렸다가 자동 진행
+ */
 function scheduleAuto(room) {
   clearTimeout(room.autoTimer);
   const g = room.game;
-  if (!g || g.phase === 'over') return;
+  if (!g || g.phase === 'over') {
+    room.deadline = null;
+    room.turnKey = null;
+    return;
+  }
+  const now = Date.now();
+
   if (g.phase === 'draft') {
-    // 접속이 끊긴 사람의 증강은 잠시 뒤 자동으로 고른다
-    const away = room.players.filter((p) => g.offers[p.id] && !g.aug[p.id] && !p.connected);
-    if (!away.length) return;
-    const delay = Math.max(AUTO_STEP_MS, ...away.map((p) => (p.left ? 0 : AWAY_GRACE_MS - (Date.now() - (p.awaySince ?? 0)))));
+    room.draftDeadline ??= now + DRAFT_MS;
+    room.deadline = room.draftDeadline;
+    const waiting = room.players.filter((p) => g.offers[p.id] && !g.aug[p.id]);
+    if (!waiting.length) return;
+    const due = (p) => (p.connected ? room.draftDeadline : now + awayDelay(p));
+    const delay = Math.max(0, Math.min(...waiting.map(due)) - now);
     room.autoTimer = setTimeout(() => {
-      for (const p of away) if (room.game?.phase === 'draft' && !room.game.aug[p.id]) room.game.pick(p.id, room.game.offers[p.id][0]);
+      const t = Date.now();
+      for (const p of waiting) {
+        if (room.game?.phase !== 'draft' || room.game.aug[p.id]) continue;
+        if (due(p) <= t + 50) {
+          if (p.connected) room.game.say(`⏰ ${p.name} 님 시간 초과 — 첫 번째 증강으로 골랐습니다.`);
+          room.game.pick(p.id, room.game.offers[p.id][0]);
+        }
+      }
       broadcast(room);
     }, delay);
     return;
   }
+  room.draftDeadline = null;
+
   const p = room.players.find((x) => x.id === g.current);
-  if (!p || p.connected) return;
-  const waited = Date.now() - (p.awaySince ?? 0);
-  const delay = p.left ? AUTO_STEP_MS : Math.max(AUTO_STEP_MS, AWAY_GRACE_MS - waited);
+  if (!p) return;
+  const key = `${g.seq}|${g.phase}|${g.current}|${g.pending.length}|${p.connected}`;
+  if (room.turnKey !== key) {
+    room.turnKey = key;
+    room.deadline = now + (p.connected ? TURN_MS : awayDelay(p));
+  }
   room.autoTimer = setTimeout(() => {
     try {
-      room.game.autoStep();
+      if (p.connected) {
+        room.game.say(`⏰ ${p.name} 님 시간 초과 — 자동으로 ${room.game.phase === 'throw' ? '던졌습니다' : '옮겼습니다'}.`);
+        room.game.timeoutStep();
+      } else {
+        room.game.autoStep();
+      }
     } catch (e) {
-      console.error('autoStep 실패', e);
+      console.error('자동 진행 실패', e);
       return;
     }
     broadcast(room);
-  }, delay);
+  }, Math.max(0, room.deadline - now));
 }
 
 function pickColor(room) {
@@ -290,15 +331,9 @@ io.on('connection', (socket) => {
     if (room.players.length < 2) return fail('2명 이상 모여야 시작할 수 있습니다.');
     const { players, sideNames } = lineup(room);
     room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment, untilLast: room.untilLast });
-    broadcast(room);
-  });
-
-  on('lobby', () => {
-    const { room } = ctx();
-    if (!room || room.hostId !== myId) return;
-    if (room.game?.phase !== 'over') return;
-    room.game = null;
-    room.players = room.players.filter((p) => !p.left);
+    room.gameNo = (room.gameNo ?? 0) + 1;
+    room.draftDeadline = null;
+    room.turnKey = null;
     broadcast(room);
   });
 
