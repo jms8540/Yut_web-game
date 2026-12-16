@@ -6,8 +6,9 @@
   <title>윷놀이 · 함께 노는 판</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Song+Myung&display=swap" rel="stylesheet" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2218%22 fill=%22%23b5321f%22/%3E%3Ctext x=%2250%22 y=%2272%22 font-size=%2264%22 text-anchor=%22middle%22 fill=%22%23fff3e0%22%3E%E6%9F%B6%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link href="https://cdn.jsdelivr.net/gh/webfontworld/gmarket/GmarketSans.css" rel="stylesheet" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Crect width=%22100%22 height=%22100%22 rx=%2218%22 fill=%22%23c6ff3d%22/%3E%3Ctext x=%2250%22 y=%2272%22 font-size=%2264%22 text-anchor=%22middle%22 fill=%22%23111113%22%3E%E6%9F%B6%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -16,12 +17,12 @@
     <div class="home-card">
       <div class="seal">柶</div>
       <h1 class="title">윷놀이</h1>
-      <p class="subtitle">벗과 함께 던지고, 업고, 잡는 판</p>
+      <p class="subtitle">친구랑 던지고, 업고, 잡는 한 판</p>
       <label class="field">
         <span>이름</span>
-        <input id="name" maxlength="12" placeholder="이름을 적어 주세요" autocomplete="nickname" />
+        <input id="name" maxlength="12" placeholder="닉네임" autocomplete="nickname" />
       </label>
-      <button id="btn-create" class="btn primary">새 판 벌이기</button>
+      <button id="btn-create" class="btn primary">새 판 만들기</button>
       <div class="divider"><span>또는</span></div>
       <div class="join-row">
         <input id="code" maxlength="4" placeholder="방 번호" autocomplete="off" />
@@ -41,6 +42,10 @@
         <button id="btn-copy" class="btn small">초대 링크 복사</button>
       </header>
       <ul id="room-players" class="room-players"></ul>
+      <div class="room-settings">
+        <span>방식</span>
+        <div id="mode" class="seg"></div>
+      </div>
       <div class="room-settings">
         <span>말 개수</span>
         <div id="piece-count" class="seg"></div>

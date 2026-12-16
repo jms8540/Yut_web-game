@@ -4,7 +4,7 @@
   const HOME = -1;
   const DONE = 99;
   const RN = { '-1': '빽도', 1: '도', 2: '개', 3: '걸', 4: '윷', 5: '모' };
-  const COLOR = { red: '#b5321f', blue: '#1f4e8c', yellow: '#d49a1a', green: '#2f6b45' };
+  const COLOR = { red: '#ff5a5f', blue: '#3d6bff', yellow: '#ffc21a', green: '#17c48a' };
   const { POS, build, el } = window.Board;
 
   const socket = io({ auth: { token: localStorage.getItem('yut_token') || '' } });
@@ -99,25 +99,59 @@
     show('screen-room');
     const isHost = room.hostId === me;
     $('#room-code').textContent = room.code;
+    const team = room.mode === 'team';
     const ul = $('#room-players');
     ul.innerHTML = '';
-    for (let i = 0; i < 4; i++) {
-      const p = room.players[i];
+    const row = (p) => {
       const li = document.createElement('li');
-      if (p) {
-        li.innerHTML = '<span class="chip"></span><span class="pname"></span><span class="tags"></span>';
-        li.querySelector('.chip').style.background = COLOR[p.color];
-        li.querySelector('.pname').textContent = p.name;
-        const tags = [];
-        if (p.id === room.hostId) tags.push('방장');
-        if (p.id === me) tags.push('나');
-        if (!p.connected) tags.push('연결 끊김');
-        li.querySelector('.tags').textContent = tags.join(' · ');
-      } else {
-        li.className = 'empty';
-        li.textContent = '빈 자리';
+      li.innerHTML = '<span class="chip"></span><span class="pname"></span><span class="tags"></span>';
+      li.querySelector('.chip').style.background = COLOR[p.color];
+      li.querySelector('.pname').textContent = p.name;
+      const tags = [];
+      if (p.id === room.hostId) tags.push('방장');
+      if (p.id === me) tags.push('나');
+      if (!p.connected) tags.push('연결 끊김');
+      li.querySelector('.tags').textContent = tags.join(' · ');
+      if (team && (p.id === me || isHost)) {
+        const b = document.createElement('button');
+        b.className = 'swap';
+        b.textContent = '⇄ 팀 바꾸기';
+        b.title = `${room.teams[1 - p.team].name}으로 옮기기`;
+        b.onclick = () => socket.emit('team', { playerId: p.id });
+        li.appendChild(b);
       }
-      ul.appendChild(li);
+      return li;
+    };
+    const empty = () => {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = '빈 자리';
+      return li;
+    };
+    if (team) {
+      room.teams.forEach((t, ti) => {
+        const members = room.players.filter((p) => p.team === ti);
+        const head = document.createElement('li');
+        head.className = 'team-head' + (members.length > 2 ? ' over' : '');
+        head.style.setProperty('--c', COLOR[t.color]);
+        head.textContent = `${t.name} ${members.length}/2`;
+        ul.appendChild(head);
+        members.forEach((p) => ul.appendChild(row(p)));
+        for (let i = members.length; i < 2; i++) ul.appendChild(empty());
+      });
+    } else {
+      for (let i = 0; i < 4; i++) ul.appendChild(room.players[i] ? row(room.players[i]) : empty());
+    }
+
+    const modeSeg = $('#mode');
+    modeSeg.innerHTML = '';
+    for (const [m, label] of [['solo', '개인전'], ['team', '팀전 2:2']]) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.className = m === room.mode ? 'on' : '';
+      b.disabled = !isHost;
+      b.onclick = () => socket.emit('settings', { mode: m });
+      modeSeg.appendChild(b);
     }
     const seg = $('#piece-count');
     seg.innerHTML = '';
@@ -129,11 +163,16 @@
       b.onclick = () => socket.emit('settings', { pieceCount: n });
       seg.appendChild(b);
     }
-    const enough = room.players.length >= 2;
-    $('#btn-start').disabled = !isHost || !enough;
+    const balanced = !team || [0, 1].every((ti) => room.players.filter((p) => p.team === ti).length === 2);
+    const enough = team ? room.players.length === 4 : room.players.length >= 2;
+    $('#btn-start').disabled = !isHost || !enough || !balanced;
     $('#room-hint').textContent = !enough
-      ? '함께할 사람을 기다리는 중… 방 번호나 초대 링크를 알려 주세요.'
-      : isHost
+      ? team
+        ? `팀전은 4명이 필요해요. (${room.players.length}/4) 방 번호나 초대 링크를 알려 주세요.`
+        : '함께할 사람을 기다리는 중… 방 번호나 초대 링크를 알려 주세요.'
+      : !balanced
+        ? '팀을 2명씩 맞춰 주세요.'
+        : isHost
         ? '모두 모였으면 판을 시작하세요.'
         : '방장이 판을 시작하기를 기다리는 중…';
   }
@@ -169,7 +208,10 @@
 
     if (g.phase === 'over') {
       $('#win').classList.remove('hidden');
-      $('#win-text').textContent = g.winner === me ? '이겼습니다!' : `${nameOf(g.winner)} 님 승리`;
+      const teamGame = g.sides.length < g.order.length;
+      $('#win-text').textContent = g.winners.includes(me)
+        ? teamGame ? '우리 팀 승리!' : '이겼습니다!'
+        : `${g.sideNames[g.winner]} 승리`;
       $('#btn-again').classList.toggle('hidden', room.hostId !== me);
     } else {
       $('#win').classList.add('hidden');
@@ -179,21 +221,39 @@
   function renderPlayers(g, legal) {
     const box = $('#players');
     box.innerHTML = '';
-    for (const id of g.order) {
-      const p = player(id) || { name: '?', color: 'red' };
-      const ps = g.pieces[id];
+    const mySide = g.sideOf[me];
+    const status = (p) => (!p.connected ? (p.left ? '나감 · 자동' : '연결 끊김') : '');
+    for (const sid of g.sides) {
+      const members = g.order.filter((id) => g.sideOf[id] === sid);
+      const teamSide = members.length > 1;
+      const ps = g.pieces[sid];
       const home = ps.filter((x) => x === HOME).length;
       const done = ps.filter((x) => x === DONE).length;
       const card = document.createElement('div');
-      card.className = 'pcard' + (g.current === id && g.phase !== 'over' ? ' turn' : '') + (id === me ? ' me' : '');
-      card.style.setProperty('--c', COLOR[p.color]);
+      card.className = 'pcard' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '');
+      card.style.setProperty('--c', COLOR[g.sideColors[sid]]);
       card.innerHTML = `
         <div class="ptop"><span class="chip"></span><span class="pname"></span><span class="pstat"></span></div>
+        <div class="members"></div>
         <div class="tray"></div>`;
-      card.querySelector('.pname').textContent = p.name + (id === me ? ' (나)' : '');
-      card.querySelector('.pstat').textContent = !p.connected ? (p.left ? '나감 · 자동' : '연결 끊김') : '';
+      if (teamSide) {
+        card.querySelector('.pname').textContent = g.sideNames[sid] + (sid === mySide ? ' (우리 팀)' : '');
+        const mbox = card.querySelector('.members');
+        for (const id of members) {
+          const p = player(id) || { name: '?' };
+          const m = document.createElement('span');
+          m.className = 'member' + (g.current === id && g.phase !== 'over' ? ' now' : '');
+          m.textContent = p.name + (id === me ? '(나)' : '') + (status(p) ? ` · ${status(p)}` : '');
+          mbox.appendChild(m);
+        }
+      } else {
+        const p = player(members[0]) || { name: '?' };
+        card.querySelector('.pname').textContent = p.name + (members[0] === me ? ' (나)' : '');
+        card.querySelector('.pstat').textContent = status(p);
+        card.querySelector('.members').remove();
+      }
       const tray = card.querySelector('.tray');
-      const homeMovable = id === me && legal.some((m) => m.from === HOME);
+      const homeMovable = sid === mySide && legal.some((m) => m.from === HOME);
       for (let i = 0; i < home; i++) {
         const t = document.createElement('button');
         t.className = 'htoken';
@@ -239,8 +299,11 @@
     }
 
     const cur = nameOf(g.current);
+    const teamGame = g.sides.length < g.order.length;
     let msg;
     if (g.phase === 'over') msg = '판이 끝났습니다.';
+    else if (!myTurn && teamGame && g.side === g.sideOf[me]) msg = `팀원 ${cur} 님 차례`;
+    else if (!myTurn && teamGame) msg = `${g.sideNames[g.side]} · ${cur} 님 차례`;
     else if (!myTurn) msg = `${cur} 님 차례`;
     else if (g.phase === 'throw') msg = g.pending.length ? '한 번 더 던지세요!' : '내 차례 — 윷을 던지세요';
     else msg = selFrom === null ? '움직일 말을 고르세요' : '갈 곳을 누르세요';
@@ -285,20 +348,20 @@
     const lm = g.lastMove;
     const freshMove = lm && lm.seq !== seenMove;
     let mover = null;
-    for (const id of g.order) {
-      const color = player(id)?.color || 'red';
+    for (const sid of g.sides) {
+      const color = g.sideColors[sid];
       const counts = {};
-      for (const pos of g.pieces[id]) if (pos !== HOME && pos !== DONE) counts[pos] = (counts[pos] || 0) + 1;
+      for (const pos of g.pieces[sid]) if (pos !== HOME && pos !== DONE) counts[pos] = (counts[pos] || 0) + 1;
       for (const [posStr, n] of Object.entries(counts)) {
         const pos = Number(posStr);
         const t = token(color, n);
         t.style.transform = at(pos);
         t.dataset.from = pos;
-        if (id === me && legal.some((m) => m.from === pos)) {
+        if (legal.some((m) => m.from === pos)) {
           t.classList.add('movable');
           if (selFrom === pos) t.classList.add('selected');
         }
-        if (freshMove && id === lm.by && pos === lm.dest) mover = t;
+        if (freshMove && sid === lm.side && pos === lm.dest) mover = t;
         layer.appendChild(t);
       }
     }

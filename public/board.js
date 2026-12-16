@@ -36,18 +36,12 @@
   function build(svg) {
     svg.innerHTML = '';
     const defs = el('defs', {}, svg);
-    const pat = el('pattern', { id: 'weave', width: 14, height: 14, patternUnits: 'userSpaceOnUse' }, defs);
-    el('rect', { width: 14, height: 14, fill: '#d9b77e' }, pat);
-    el('path', { d: 'M0 3.5h14M0 10.5h14', stroke: '#c9a265', 'stroke-width': 3 }, pat);
-    el('path', { d: 'M3.5 0v7M10.5 7v7', stroke: '#e6c893', 'stroke-width': 2, opacity: 0.7 }, pat);
-    const glow = el('radialGradient', { id: 'matShade', cx: '50%', cy: '45%', r: '70%' }, defs);
-    el('stop', { offset: '55%', 'stop-color': '#000', 'stop-opacity': 0 }, glow);
-    el('stop', { offset: '100%', 'stop-color': '#3a2410', 'stop-opacity': 0.35 }, glow);
+    const pat = el('pattern', { id: 'dots', width: 24, height: 24, patternUnits: 'userSpaceOnUse' }, defs);
+    el('circle', { cx: 12, cy: 12, r: 1.4, fill: '#d6d6ce' }, pat);
 
-    // 멍석
-    el('rect', { x: 16, y: 16, width: 608, height: 608, rx: 26, fill: 'url(#weave)' }, svg);
-    el('rect', { x: 16, y: 16, width: 608, height: 608, rx: 26, fill: 'url(#matShade)' }, svg);
-    el('rect', { x: 26, y: 26, width: 588, height: 588, rx: 20, fill: 'none', stroke: '#7a4a1e', 'stroke-width': 3, 'stroke-dasharray': '2 7', opacity: 0.6 }, svg);
+    // 판
+    el('rect', { x: 8, y: 8, width: 624, height: 624, rx: 44, fill: '#ffffff' }, svg);
+    el('rect', { x: 8, y: 8, width: 624, height: 624, rx: 44, fill: 'url(#dots)' }, svg);
 
     // 길
     const lines = el('g', { class: 'lines' }, svg);
