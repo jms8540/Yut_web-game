@@ -28,9 +28,9 @@ const give = (g, ...rs) => {
   g.phase = 'move';
 };
 
-test('증강은 20종, 서로 다른 id', () => {
-  assert.equal(AUGMENTS.length, 20);
-  assert.equal(new Set(AUGMENTS.map((a) => a.id)).size, 20);
+test('증강은 24종, 서로 다른 id', () => {
+  assert.equal(AUGMENTS.length, 24);
+  assert.equal(new Set(AUGMENTS.map((a) => a.id)).size, 24);
 });
 
 test('드래프트: 3장씩, 서로 겹치지 않음, 다 고르면 시작', () => {
@@ -255,4 +255,83 @@ test('증강전 자동 진행: 개인전·팀전 모두 끝까지 돈다', () =>
     while (g.phase !== 'over' && steps++ < 8000) g.autoStep();
     assert.equal(g.phase, 'over', `${k}번째 판이 끝나지 않음`);
   }
+});
+
+test('빙결: 상대 말이 얼어 다음 차례에 못 움직이고, 한 번 지나면 풀림', () => {
+  const g = augGame('freeze');
+  g.aug.a[0].charges = 1;
+  g.pieces.b[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(g.canUse('a', 'freeze'), true);
+  g.useAbility('a', 'freeze');
+  assert.equal(g.pieces.b[0].stuck, 1);
+  assert.equal(g.aug.a[0].charges, 0);
+  g.pending = [];
+  g.nextTurn(); // b 차례
+  g.pieces.b[1] = piece(HOME);
+  give(g, 1);
+  assert.ok(g.legalMoves().every((m) => m.from !== 7), '얼어붙은 말은 못 움직임');
+  g.nextTurn();
+  assert.equal(g.pieces.b[0].stuck, 0, 'b 차례가 끝나면 풀림');
+});
+
+test('함정술사: 상대 말 앞 1~3칸에 구덩이를 놓음', () => {
+  const g = augGame('trapper');
+  g.aug.a[0].charges = 1;
+  g.pieces.b[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.useAbility('a', 'trapper');
+  const nodes = Object.entries(g.tiles);
+  assert.equal(nodes.length, 2, '구덩이 + 끈끈이');
+  assert.deepEqual(nodes.map((n) => n[1]).sort(), ['pit', 'sticky']);
+  assert.ok(nodes.every(([n]) => [8, 9].includes(Number(n))), '8~9칸(10은 모서리라 제외)');
+  // 내 편 말은 걸리지 않는다
+  g.pieces.a[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  const [node] = nodes.find(([, t]) => t === 'pit');
+  g.pieces.b[0] = piece(HOME);
+  g.pieces.b[1] = piece(HOME);
+  give(g, Number(node) - 7);
+  g.move('a', 0, 7);
+  assert.equal(g.pieces.a[0].pos, Number(node), '내 함정엔 걸리지 않음');
+});
+
+test('함정술사: 판 위에 상대 말이 없으면 쓸 수 없음', () => {
+  const g = augGame('trapper');
+  g.aug.a[0].charges = 1;
+  assert.equal(g.canUse('a', 'trapper'), false);
+});
+
+test('번개: 상대 말을 처음으로 돌려보내고, 방패는 못 뚫음', () => {
+  const g = augGame('lightning', 'shield');
+  g.aug.a[0].charges = 1;
+  g.pieces.b[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.aug.b[0].charges = 1;
+  assert.equal(g.canUse('a', 'lightning'), false, '방패 보호 중');
+  g.aug.b[0].charges = 0;
+  assert.equal(g.canUse('a', 'lightning'), true);
+  g.useAbility('a', 'lightning');
+  assert.equal(g.pieces.b[0].pos, HOME);
+  assert.equal(g.bonus, 0, '추가 던지기 없음');
+});
+
+test('약탈자: 상대 말을 잡으면 충전된 능동 증강의 충전만 없애고 나는 얻지 않음', () => {
+  const g = augGame('plunder', 'gust');
+  g.aug.b[0].charges = 1;
+  g.pieces.b[0] = piece(4, [1, 2, 3, 4]);
+  g.pieces.a[0] = piece(2, [1, 2]);
+  give(g, 2);
+  g.move('a', 0, 2);
+  assert.equal(g.pieces.b[0].pos, HOME, '잡힘');
+  assert.equal(g.aug.b[0].charges, 0, '상대 충전이 사라짐');
+  assert.equal(g.ready('a', 'plunder'), false, '발동 후 쉼');
+});
+
+test('약탈자: 빼앗을 게 없으면 대신 한 번 더 던짐, 10턴 쉼', () => {
+  const g = augGame('plunder');
+  g.pieces.b[0] = piece(4, [1, 2, 3, 4]);
+  g.pieces.a[0] = piece(2, [1, 2]);
+  give(g, 2);
+  g.move('a', 0, 2);
+  assert.equal(g.bonus, 1, '잡기 한 번 + 약탈 한 번 = 던지기 2번 중 1번은 대기');
+  assert.equal(g.phase, 'throw');
+  assert.equal(g.pending.length, 0);
+  assert.equal(g.ready('a', 'plunder'), false);
 });

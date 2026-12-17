@@ -47,6 +47,14 @@ const AUGMENTS = [
     desc: '말을 업으면 한 번 더 던집니다. (발동 후 3턴 쉼)' },
   { id: 'immune', icon: '🥾', name: '함정 면역', kind: 'passive',
     desc: '구덩이·끈끈이 함정에 걸리지 않고, 밟으면 함정을 부수고 한 번 더 던집니다.' },
+  { id: 'freeze', icon: '❄️', name: '빙결', kind: 'active', every: 2, max: 1,
+    desc: '2턴마다 1회 충전. 판 위 상대 말 하나를 무작위로 얼립니다. 그 편은 다음 차례에 그 말을 움직일 수 없어요.' },
+  { id: 'trapper', icon: '🪤', name: '함정술사', kind: 'active', every: 2, max: 1,
+    desc: '2턴마다 1회 충전. 상대 말 앞쪽 1~3칸에 구덩이와 끈끈이를 하나씩 놓습니다. 내 편 말은 그 함정에 걸리지 않아요.' },
+  { id: 'lightning', icon: '⚡', name: '번개', kind: 'active', every: 5, max: 1,
+    desc: '5턴마다 1회 충전. 판 위 상대 말 하나(업혔다면 함께)를 처음으로 돌려보냅니다. 방패·안전지대는 못 뚫어요.' },
+  { id: 'plunder', icon: '💰', name: '약탈자', kind: 'passive', cooldown: 10,
+    desc: '상대 말을 잡으면 그 편이 모아 둔 능동 증강 충전 1개를 없앱니다(카드는 그대로, 나는 얻지 않아요). 없앨 충전이 없으면 대신 한 번 더 던져요. (발동 후 10턴 쉼)' },
 ];
 
 const AUG_BY_ID = Object.fromEntries(AUGMENTS.map((a) => [a.id, a]));
@@ -65,7 +73,7 @@ const DRAFT_TURNS = [8, 16];
 /** 한 번에 보여 주는 후보 수 */
 const OFFER_COUNT = 3;
 /** '한 번 더 던지기' 계열: 겹치면 한 사람이 연속으로 던져 판이 기울기 때문에 최대 MAX_EXTRA장까지만 */
-const EXTRA_THROW = new Set(['doublethrow', 'finisher', 'piggyback', 'hunter', 'revenge', 'immune']);
+const EXTRA_THROW = new Set(['doublethrow', 'finisher', 'piggyback', 'hunter', 'revenge', 'immune', 'plunder']);
 const MAX_EXTRA = 2;
 /** 판 도중에는 줄 수 없는 증강 (시작 때만 의미가 있음) */
 const START_ONLY = new Set(['headstart']);

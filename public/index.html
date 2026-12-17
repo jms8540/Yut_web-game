@@ -89,6 +89,8 @@
       <div class="board-wrap">
         <svg id="board" viewBox="0 0 640 640" aria-label="윷판"></svg>
         <div id="banner" class="banner"></div>
+        <!-- 아래쪽 던지기 버튼이 화면 밖으로 밀려났을 때(모바일) 판 가운데에 띄우는 버튼 -->
+        <button id="btn-throw-float" class="btn throw-float hidden" type="button">🎲 윷 던지기</button>
       </div>
       <aside class="side">
         <div id="players" class="players"></div>
@@ -139,6 +141,16 @@
 
   <button id="btn-theme" class="theme-toggle" type="button" aria-label="다크모드 전환" title="다크모드 전환"></button>
   <button id="btn-sound" class="sound-btn" aria-label="소리 켜기/끄기" title="소리 켜기/끄기">🔊</button>
+  <button id="btn-help" class="help-btn" type="button" aria-label="증강 도감" title="증강 도감">?</button>
+  <div id="help" class="overlay help hidden" role="dialog" aria-label="증강 도감">
+    <div class="help-card-wrap">
+      <div class="help-head">
+        <h2>증강 도감</h2>
+        <button id="help-close" class="btn ghost small" type="button">닫기</button>
+      </div>
+      <div id="help-body" class="help-body"></div>
+    </div>
+  </div>
   <div id="tip" class="tip" role="tooltip"></div>
   <div id="toast" class="toast"></div>
 

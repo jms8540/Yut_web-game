@@ -4,7 +4,7 @@
   const HOME = -1;
   const DONE = 99;
   const RN = { '-1': '빽도', 1: '도', 2: '개', 3: '걸', 4: '윷', 5: '모' };
-  const COLOR = { red: '#ff5a5f', blue: '#3d6bff', yellow: '#ffc21a', green: '#17c48a' };
+  const COLOR = { red: '#ff5a5f', blue: '#3d6bff', yellow: '#ffc21a', green: '#17c48a', purple: '#a45cf0', orange: '#ff8a2b' };
   const { POS, build, el } = window.Board;
 
   const socket = io({ auth: { token: localStorage.getItem('yut_token') || '' } });
@@ -48,6 +48,8 @@
   socket.on('room', (r) => {
     room = r;
     deadline = r && r.deadlineIn != null ? Date.now() + r.deadlineIn : null;
+    // 연결이 끊긴 사람의 퇴장 시각 (내 시계 기준)
+    if (r) for (const p of r.players) p.kickAt = p.kickIn != null ? Date.now() + p.kickIn : null;
     if (r) history.replaceState(null, '', `?room=${r.code}`);
     render();
   });
@@ -99,7 +101,7 @@
     history.replaceState(null, '', location.pathname);
   };
   $('#btn-leave').onclick = leave;
-  $('#btn-quit').onclick = () => confirm('판에서 나가면 남은 차례는 자동으로 진행됩니다. 나갈까요?') && leave();
+  $('#btn-quit').onclick = () => confirm('판에서 나가면 기권 처리되고 다시 들어올 수 없습니다. 나갈까요?') && leave();
   $('#btn-start').onclick = () => socket.emit('start');
   // 결과 화면: 누구나 대기실로 돌아가거나 방을 나갈 수 있다
   $('#btn-again').onclick = () => {
@@ -124,13 +126,16 @@
       const tags = [];
       if (p.id === room.hostId) tags.push('방장');
       if (p.id === me) tags.push('나');
-      if (!p.connected) tags.push('연결 끊김');
-      li.querySelector('.tags').textContent = tags.join(' · ');
+      li.querySelector('.tags').textContent = [...tags, ...(p.connected ? [] : [kickText(p.kickAt)])].join(' · ');
+      if (!p.connected && p.kickAt) {
+        li.querySelector('.tags').dataset.kickAt = p.kickAt;
+        li.querySelector('.tags').dataset.label = tags.length ? tags.join(' · ') + ' · ' : '';
+      }
       if (team && (p.id === me || isHost)) {
         const b = document.createElement('button');
         b.className = 'swap';
         b.textContent = '⇄ 팀 바꾸기';
-        b.title = `${room.teams[1 - p.team].name}으로 옮기기`;
+        b.title = `${room.teams[(p.team + 1) % room.teams.length].name}으로 옮기기`;
         b.onclick = () => socket.emit('team', { playerId: p.id });
         li.appendChild(b);
       }
@@ -154,7 +159,7 @@
         for (let i = members.length; i < 2; i++) ul.appendChild(empty());
       });
     } else {
-      for (let i = 0; i < 4; i++) ul.appendChild(roster[i] ? row(roster[i]) : empty());
+      for (let i = 0; i < (room.maxPlayers ?? 4); i++) ul.appendChild(roster[i] ? row(roster[i]) : empty());
     }
 
     const ruleSeg = $('#rule');
@@ -179,12 +184,12 @@
     }
     const modeSeg = $('#mode');
     modeSeg.innerHTML = '';
-    for (const [m, label] of [['solo', '개인전'], ['team', '팀전 2:2']]) {
+    for (const [m, tc, label] of [['solo', 2, '개인전'], ['team', 2, '팀전 2:2'], ['team', 3, '팀전 2:2:2']]) {
       const b = document.createElement('button');
       b.textContent = label;
-      b.className = m === room.mode ? 'on' : '';
+      b.className = m === room.mode && (m === 'solo' || tc === room.teamCount) ? 'on' : '';
       b.disabled = !isHost;
-      b.onclick = () => socket.emit('settings', { mode: m });
+      b.onclick = () => socket.emit('settings', m === 'solo' ? { mode: m } : { mode: m, teamCount: tc });
       modeSeg.appendChild(b);
     }
     const seg = $('#piece-count');
@@ -197,15 +202,30 @@
       b.onclick = () => socket.emit('settings', { pieceCount: n });
       seg.appendChild(b);
     }
-    const balanced = !team || [0, 1].every((ti) => roster.filter((p) => p.team === ti).length === 2);
-    const enough = team ? roster.length === 4 : roster.length >= 2;
+    const need = room.teams.length * 2;
+    const over = team && roster.length > need;
+    // 2:2는 4명이 꽉 차야 하고, 2:2:2는 팀마다 1~2명이면 된다 (1:1:1, 2:1:1, 2:2:1도 가능)
+    const flexible = team && room.teams.length === 3;
+    const sizes = room.teams.map((_, ti) => roster.filter((p) => p.team === ti).length);
+    const balanced = !team || (flexible ? sizes.every((n) => n >= 1 && n <= 2) : sizes.every((n) => n === 2));
+    const minNeed = flexible ? room.teams.length : need;
+    const enough = team ? roster.length >= minNeed && roster.length <= need : roster.length >= 2;
+    const uneven = flexible && balanced && sizes.some((n) => n === 1) && sizes.some((n) => n === 2);
     $('#btn-start').disabled = !isHost || !enough || !balanced;
-    $('#room-hint').textContent = !enough
+    $('#room-hint').textContent = over
+      ? `${need === 4 ? '2:2' : '2:2:2'}는 ${need}명까지예요. 인원을 줄이거나 ${need === 4 ? '2:2:2 · 개인전' : '개인전'}으로 바꿔 주세요. (지금 ${roster.length}명)`
+      : !enough
       ? team
-        ? `팀전은 4명이 필요해요. (${roster.length}/4) 방 번호나 초대 링크를 알려 주세요.`
+        ? flexible
+          ? `2:2:2는 팀마다 1명 이상, ${minNeed}명부터 시작할 수 있어요. (${roster.length}/${minNeed})`
+          : `팀전은 ${need}명이 필요해요. (${roster.length}/${need}) 방 번호나 초대 링크를 알려 주세요.`
         : '함께할 사람을 기다리는 중… 방 번호나 초대 링크를 알려 주세요.'
       : !balanced
-        ? '팀을 2명씩 맞춰 주세요.'
+        ? flexible
+          ? '팀마다 1~2명이 되도록 나눠 주세요.'
+          : '팀을 2명씩 맞춰 주세요.'
+        : uneven && isHost
+        ? '혼자인 팀은 그 사람이 매번 던져요. 팀끼리 차례는 똑같이 돌아갑니다.'
         : isHost
         ? room.augment
           ? '증강전: 시작하면 각자 증강 카드를 고르고, 판에는 함정과 좋은 칸이 깔립니다.'
@@ -259,7 +279,7 @@
       if (!overPlayed) Sound.play('win');
       overPlayed = true;
       $('#win').classList.remove('hidden');
-      const teamGame = g.sides.length < g.order.length;
+      const teamGame = g.teamMode ?? g.sides.length < g.order.length;
       const mySide = g.sideOf[me];
       const rankList = $('#win-rank');
       if (g.untilLast && g.loser) {
@@ -298,18 +318,21 @@
 
   function renderPlayers(g, legal) {
     const box = $('#players');
+    box.classList.toggle('many', g.sides.length >= 5); // 5명 이상이면 카드를 2열로
     box.innerHTML = '';
     const mySide = g.sideOf[me];
-    const status = (p) => (!p.connected ? (p.left ? '나감 · 자동' : '연결 끊김') : '');
+    const status = (p) => (!p.connected ? (p.left ? '나감' : kickText(p.kickAt)) : '');
+    const forfeited = g.forfeited || [];
     for (const sid of g.sides) {
       const members = g.order.filter((id) => g.sideOf[id] === sid);
-      const teamSide = members.length > 1;
+      const teamSide = g.teamMode ? true : members.length > 1;
+      const gaveUp = forfeited.includes(sid);
       const ps = g.pieces[sid];
       const home = ps.filter((x) => x === HOME).length;
       const done = ps.filter((x) => x === DONE).length;
       const card = document.createElement('div');
       const place = (g.ranking || []).indexOf(sid);
-      card.className = 'pcard' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '') + (place >= 0 ? ' ranked' : '');
+      card.className = 'pcard' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '') + (place >= 0 || gaveUp ? ' ranked' : '') + (gaveUp ? ' gave-up' : '');
       card.style.setProperty('--c', COLOR[g.sideColors[sid]]);
       card.innerHTML = `
         <div class="ptop"><span class="chip"></span><span class="pname"></span><span class="pstat"></span><span class="rank-badge"></span></div>
@@ -318,6 +341,7 @@
         <div class="tray"></div>`;
       const badge = card.querySelector('.rank-badge');
       if (place >= 0) badge.textContent = sid === g.loser ? '🐢 꼴등' : `${MEDAL[place] ?? '🏅'} ${place + 1}등`;
+      else if (gaveUp) badge.textContent = '🚪 기권';
       else badge.remove();
       if (teamSide) {
         card.querySelector('.pname').textContent = g.sideNames[sid] + (sid === mySide ? ' (우리 팀)' : '');
@@ -327,12 +351,24 @@
           const m = document.createElement('span');
           m.className = 'member' + (g.current === id && g.phase !== 'over' ? ' now' : '');
           m.textContent = p.name + (id === me ? '(나)' : '') + (status(p) ? ` · ${status(p)}` : '');
+          if (!p.connected && !p.left && p.kickAt) {
+            m.dataset.kickAt = p.kickAt;
+            m.dataset.label = p.name + (id === me ? '(나)' : '') + ' · ';
+          }
+          mbox.appendChild(m);
+        }
+        if (!members.length) {
+          const m = document.createElement('span');
+          m.className = 'member';
+          m.textContent = '모두 나감';
           mbox.appendChild(m);
         }
       } else {
-        const p = player(members[0]) || { name: '?' };
+        const p = player(members[0]) || { name: (g.sideNames[sid] || '?').replace(/ 님$/, ''), connected: true };
         card.querySelector('.pname').textContent = p.name + (members[0] === me ? ' (나)' : '');
-        card.querySelector('.pstat').textContent = status(p);
+        const pstat = card.querySelector('.pstat');
+        pstat.textContent = gaveUp ? '나감' : status(p);
+        if (!gaveUp && !p.connected && !p.left && p.kickAt) pstat.dataset.kickAt = p.kickAt;
         card.querySelector('.members').remove();
       }
       const augBox = card.querySelector('.augs');
@@ -342,8 +378,14 @@
             const def = augDef(g, a.id);
             const chip = document.createElement('span');
             chip.className = 'aug-chip' + (a.charges > 0 ? ' ready' : '');
-            chip.title = `${def.name}: ${def.desc}`;
             chip.textContent = `${def.icon} ${def.name}` + (teamSide ? ` · ${nameOf(id)}` : '') + augStatus(def, a, true);
+            const tipDef = { icon: def.icon, name: def.name, desc: `${def.desc} · 지금: ${augStatus(def, a)}`, neutral: true };
+            chip.addEventListener('mouseenter', () => showTip(chip, tipDef));
+            chip.addEventListener('mouseleave', hideTip);
+            chip.addEventListener('click', (e) => {
+              e.stopPropagation();
+              showTip(chip, tipDef);
+            });
             if (g.jinxed.includes(id)) chip.textContent += ' 🌀';
             augBox.appendChild(chip);
           }
@@ -398,7 +440,7 @@
     }
 
     const cur = nameOf(g.current);
-    const teamGame = g.sides.length < g.order.length;
+    const teamGame = g.teamMode ?? g.sides.length < g.order.length;
     let msg;
     if (g.phase === 'over') msg = '판이 끝났습니다.';
     else if (g.phase === 'draft') msg = '증강을 고르는 중…';
@@ -431,6 +473,24 @@
     if (myThrow && !wasMyThrow && seenThrow) setTimeout(() => Sound.play('turn'), 900);
     wasMyThrow = myThrow;
     $('#btn-throw').disabled = !(myTurn && g.phase === 'throw');
+    updateThrowFloat();
+  }
+
+  // 던지기 버튼이 화면에서 가려지면(모바일에서 증강·채팅 때문에 밀려 내려감) 내 차례에 판 가운데 버튼을 띄운다
+  let throwBtnVisible = true;
+  function updateThrowFloat() {
+    const g = room?.game;
+    const show = !!g && !$('#btn-throw').disabled && !throwBtnVisible && !$('#screen-game').classList.contains('hidden');
+    $('#btn-throw-float').classList.toggle('hidden', !show);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(
+      ([e]) => {
+        throwBtnVisible = e.isIntersecting && e.intersectionRatio >= 0.6;
+        updateThrowFloat();
+      },
+      { threshold: [0, 0.6, 1] },
+    ).observe($('#btn-throw'));
   }
 
   function token(color, count, movable = false) {
@@ -490,11 +550,14 @@
         setTimeout(() => Sound.play('capture'), Math.max(0, lm.path.length * 170 - 100));
       }
       else if (lm.gust) banner('🌬️ 돌풍!', true);
+      else if (lm.freeze) banner('❄️ 빙결!', true);
+      else if (lm.trap) banner('🪤 함정 설치!', true);
+      else if (lm.lightning) banner('⚡ 번개!', true);
       else if (lm.blocked) banner(lm.blocked === 'shield' ? '🛡️ 막혔다!' : '🏯 안전지대!', true);
       else if (tdef) banner(`${tdef.icon} ${lm.tile.ignored ? '함정 부숨!' : tdef.name + '!'}`, tdef.bad && !lm.tile.ignored);
       else if (lm.dest === DONE) banner('완주!', false);
       if (!lm.captured && lm.dest !== DONE && lm.count > 1) Sound.play('stack');
-      if (mover) animateAlong(mover, lm);
+      if (mover && !lm.freeze) animateAlong(mover, lm);
     }
   }
 
@@ -587,7 +650,7 @@
     const b = document.createElement('b');
     b.textContent = `${def.icon} ${def.name}`;
     tip.append(b, document.createTextNode(def.desc));
-    tip.className = 'tip show ' + (def.bad ? 'bad' : 'good');
+    tip.className = 'tip show ' + (def.neutral ? 'neutral' : def.bad ? 'bad' : 'good');
     const r = tileEl.getBoundingClientRect();
     const w = tip.offsetWidth;
     const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
@@ -734,6 +797,86 @@
   document.addEventListener('click', hideTip);
 
   // ---------- 다크모드 ----------
+  // ---------- 증강 도감 (? 버튼) ----------
+  const helpEl = $('#help');
+  let helpData = null;
+  let helpTab = 'all';
+  function renderHelp() {
+    const body = $('#help-body');
+    body.innerHTML = '';
+    const { augments, tiles, draftTurns, offerCount } = helpData;
+    const intro = document.createElement('p');
+    intro.className = 'help-intro';
+    intro.textContent =
+      `증강전: 시작할 때 ${offerCount}장 중 1장을 고르고, 내 ${draftTurns.join('·')}번째 차례에 한 장씩 더 고릅니다(최대 ${1 + draftTurns.length}장). ` +
+      '능동 증강은 충전되면 내 차례에 눌러서 쓰고, 자동 증강은 조건이 되면 저절로 발동해요. "한 번 더 던지기" 계열은 최대 2장까지만 나옵니다.';
+    body.appendChild(intro);
+
+    const seg = document.createElement('div');
+    seg.className = 'seg help-tabs';
+    for (const [v, label] of [['all', '전체'], ['active', '능동'], ['passive', '자동'], ['tile', '특수 칸']]) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.className = v === helpTab ? 'on' : '';
+      b.onclick = () => {
+        helpTab = v;
+        renderHelp();
+      };
+      seg.appendChild(b);
+    }
+    body.appendChild(seg);
+
+    const grid = document.createElement('div');
+    grid.className = 'help-grid';
+    if (helpTab !== 'tile') {
+      for (const d of augments.filter((x) => helpTab === 'all' || x.kind === helpTab)) {
+        const c = document.createElement('div');
+        c.className = 'help-card ' + d.kind;
+        c.innerHTML = '<div class="hc-top"><span class="hc-icon"></span><span class="hc-name"></span><span class="hc-kind"></span></div><div class="hc-desc"></div>';
+        c.querySelector('.hc-icon').textContent = d.icon;
+        c.querySelector('.hc-name').textContent = d.name;
+        c.querySelector('.hc-kind').textContent = d.kind === 'active' ? '능동' : '자동';
+        c.querySelector('.hc-desc').textContent = d.desc;
+        grid.appendChild(c);
+      }
+    }
+    if (helpTab === 'all' || helpTab === 'tile') {
+      for (const t of Object.values(tiles)) {
+        const c = document.createElement('div');
+        c.className = 'help-card tile ' + (t.bad ? 'bad' : 'good');
+        c.innerHTML = '<div class="hc-top"><span class="hc-icon"></span><span class="hc-name"></span><span class="hc-kind"></span></div><div class="hc-desc"></div>';
+        c.querySelector('.hc-icon').textContent = t.icon;
+        c.querySelector('.hc-name').textContent = t.name;
+        c.querySelector('.hc-kind').textContent = t.bad ? '함정 칸' : '좋은 칸';
+        c.querySelector('.hc-desc').textContent = t.desc;
+        grid.appendChild(c);
+      }
+    }
+    body.appendChild(grid);
+  }
+  async function openHelp() {
+    helpEl.classList.remove('hidden');
+    if (!helpData) {
+      $('#help-body').textContent = '불러오는 중…';
+      try {
+        helpData = await (await fetch('/api/augments')).json();
+      } catch {
+        $('#help-body').textContent = '증강 정보를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.';
+        return;
+      }
+    }
+    renderHelp();
+  }
+  const closeHelp = () => helpEl.classList.add('hidden');
+  $('#btn-help').onclick = () => (helpEl.classList.contains('hidden') ? openHelp() : closeHelp());
+  $('#help-close').onclick = closeHelp;
+  helpEl.addEventListener('click', (e) => {
+    if (e.target === helpEl) closeHelp();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !helpEl.classList.contains('hidden')) closeHelp();
+  });
+
   const themeBtn = $('#btn-theme');
   const applyTheme = (t) => {
     document.documentElement.dataset.theme = t;
@@ -748,7 +891,11 @@
   };
   $('#btn-throw').onclick = () => {
     $('#btn-throw').disabled = true;
+    updateThrowFloat();
     socket.emit('throw');
+  };
+  $('#btn-throw-float').onclick = () => {
+    if (!$('#btn-throw').disabled) $('#btn-throw').click();
   };
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
@@ -806,7 +953,14 @@
   }
 
   // ---------- 제한 시간 ----------
+  /** 연결 끊긴 사람: "연결 끊김 · 23초 뒤 퇴장" */
+  function kickText(kickAt) {
+    if (!kickAt) return '연결 끊김';
+    return `연결 끊김 · ${Math.ceil(Math.max(0, kickAt - Date.now()) / 1000)}초 뒤 퇴장`;
+  }
+
   function tickTimer() {
+    for (const node of document.querySelectorAll('[data-kick-at]')) node.textContent = (node.dataset.label || '') + kickText(Number(node.dataset.kickAt));
     const g = room?.game;
     const box = $('#timer');
     const dt = $('#draft-timer');

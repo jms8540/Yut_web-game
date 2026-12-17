@@ -524,7 +524,38 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 .tip b { font-size: 0.95rem; }
 .tip.bad b { color: #ff9a9a; }
 .tip.good b { color: #c6ff3d; }
+.tip.neutral b { color: #fff; }
+.aug-chip { cursor: help; }
 .tip.show { opacity: 1; transform: none; }
+
+/* ---------- 증강 도감 ---------- */
+.help-btn {
+  position: fixed; left: 66px; bottom: 16px; z-index: 30;
+  width: 42px; height: 42px; border-radius: 50%; border: 0; padding: 0;
+  background: var(--surface); color: var(--ink); font: 800 1.15rem var(--display, inherit); line-height: 1; cursor: pointer;
+  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--line); transition: transform 0.15s;
+}
+.help-btn:hover { transform: scale(1.08); }
+.overlay.help { z-index: 50; }
+.help-card-wrap {
+  width: min(720px, 94vw); max-height: 86vh; display: flex; flex-direction: column;
+  background: var(--surface); border-radius: 24px; box-shadow: var(--shadow), inset 0 0 0 1.5px var(--line); overflow: hidden;
+}
+.help-head { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.2rem 0.4rem; }
+.help-head h2 { margin: 0; font-family: var(--display, inherit); font-size: 1.35rem; letter-spacing: -0.02em; }
+.help-body { padding: 0.4rem 1.2rem 1.2rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.8rem; }
+.help-intro { margin: 0; font-size: 0.86rem; line-height: 1.55; color: var(--ink-soft); }
+.help-tabs { align-self: flex-start; }
+.help-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.6rem; }
+.help-card { background: var(--surface-2); border-radius: 16px; padding: 0.7rem 0.85rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.help-card.active { box-shadow: inset 0 0 0 2px var(--accent); }
+.help-card.tile.bad { box-shadow: inset 0 0 0 2px var(--danger); }
+.hc-top { display: flex; align-items: center; gap: 0.45rem; }
+.hc-icon { font-size: 1.35rem; line-height: 1; }
+.hc-name { font-weight: 800; font-size: 0.98rem; }
+.hc-kind { margin-left: auto; font-size: 0.68rem; font-weight: 800; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--surface); color: var(--ink-soft); }
+.help-card.active .hc-kind { background: var(--accent); color: var(--accent-ink); }
+.hc-desc { font-size: 0.8rem; line-height: 1.5; color: var(--ink-soft); }
 
 /* ---------- 결과 화면 버튼 ---------- */
 .win-actions { display: flex; gap: 0.6rem; justify-content: center; }
@@ -545,3 +576,27 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 @keyframes tick { to { transform: scale(1.08); } }
 .draft-timer { margin-top: 0.5rem; font-size: 0.85rem; font-weight: 700; color: var(--ink-soft); min-height: 1.2em; }
 .draft-timer.urgent { color: var(--danger); }
+
+/* 5~6명: 플레이어 카드를 2열로 줄여 던지기 버튼이 화면 밖으로 밀리지 않게 */
+.players.many { grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.players.many .pcard { padding: 0.5rem 0.65rem; }
+.players.many .ptop { font-size: 0.88rem; min-width: 0; }
+.players.many .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.players.many .pcard.turn .ptop::after { font-size: 0.58rem; padding: 0.12rem 0.4rem; }
+.players.many .tray { gap: 0.3rem; margin-top: 0.4rem; min-height: 22px; }
+.players.many .htoken { width: 22px; height: 22px; }
+
+/* ---------- 판 가운데 던지기 버튼 (아래 버튼이 화면 밖일 때) ---------- */
+.throw-float {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 3; padding: 0.95rem 1.6rem; font-size: 1.15rem; font-weight: 800;
+  background: var(--accent); color: var(--accent-ink); border-radius: 999px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 30%, transparent), 0 16px 32px -10px rgba(17, 17, 19, 0.55);
+  animation: float-in 0.25s ease-out, float-glow 1.4s ease-in-out 0.25s infinite;
+}
+.throw-float:active:not(:disabled) { transform: translate(-50%, -50%) scale(0.96); }
+@keyframes float-in { from { opacity: 0; transform: translate(-50%, -40%) scale(0.85); } }
+@keyframes float-glow { 50% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--accent) 18%, transparent), 0 16px 32px -10px rgba(17, 17, 19, 0.55); } }
+.throw-float:hover:not(:disabled) { background: #d4ff63; }
+.pcard.gave-up { opacity: 0.5; }
+.pcard.gave-up .pname { text-decoration: line-through; }

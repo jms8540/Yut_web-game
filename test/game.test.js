@@ -352,3 +352,158 @@ test('증강: 자동 진행으로 끝까지 가도 증강은 3장을 넘지 않�
     assert.equal(g.phase, 'over');
   }
 });
+
+test('개인전 6명: 기본·증강전·꼴등 정하기 모두 끝까지 진행되고 증강 후보가 겹치지 않음', () => {
+  const SIX = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: id.toUpperCase() }));
+  const g0 = new Game(SIX, 4, { augments: true });
+  const offers = Object.values(g0.offers).flat();
+  assert.equal(offers.length, 18);
+  assert.equal(new Set(offers).size, 18, '6명이어도 첫 후보 18장이 서로 다름');
+  for (const opts of [{}, { augments: true }, { untilLast: true }, { augments: true, untilLast: true }]) {
+    for (let k = 0; k < 15; k++) {
+      const g = new Game(SIX, 4, opts);
+      let steps = 0;
+      while (g.phase !== 'over' && steps++ < 30000) g.autoStep();
+      assert.equal(g.phase, 'over', `${JSON.stringify(opts)} ${k}번째 판이 끝나지 않음`);
+      if (opts.untilLast) assert.equal(new Set(g.ranking).size, 6);
+    }
+  }
+});
+
+test('팀전 2:2:2: 세 팀이 번갈아 진행되고 증강전·꼴등 정하기까지 끝남', () => {
+  const sideOf = ['t0', 't1', 't2'];
+  const players = [];
+  for (let i = 0; i < 2; i++) sideOf.forEach((s, ti) => players.push({ id: `p${ti}${i}`, name: `P${ti}${i}`, side: s }));
+  const g0 = new Game(players, 4, {});
+  assert.deepEqual(g0.sides, ['t0', 't1', 't2']);
+  assert.deepEqual(g0.order.slice(0, 4), ['p00', 'p10', 'p20', 'p01']);
+  for (const opts of [{}, { augments: true }, { augments: true, untilLast: true }]) {
+    for (let k = 0; k < 15; k++) {
+      const g = new Game(players, 4, opts);
+      let steps = 0;
+      while (g.phase !== 'over' && steps++ < 30000) g.autoStep();
+      assert.equal(g.phase, 'over', `${JSON.stringify(opts)} ${k}번째 판이 끝나지 않음`);
+      if (opts.untilLast) assert.equal(new Set(g.ranking).size, 3);
+    }
+  }
+});
+
+test('팀전 2:2:2 인원 부족(2:1:1·1:1:1): 팀끼리 번갈아 돌고 혼자인 팀은 같은 사람이 매번 던짐', () => {
+  // 2:1:1 → 홍1 청 녹 홍2 청 녹 (lineup이 만드는 순서)
+  const players = [
+    { id: 'r1', name: 'R1', side: 't0' }, { id: 'b', name: 'B', side: 't1' }, { id: 'g', name: 'G', side: 't2' },
+    { id: 'r2', name: 'R2', side: 't0' }, { id: 'b', name: 'B', side: 't1' }, { id: 'g', name: 'G', side: 't2' },
+  ];
+  const g0 = new Game(players, 4, { teamMode: true });
+  assert.deepEqual(g0.order, ['r1', 'b', 'g', 'r2']);
+  assert.deepEqual(g0.sides, ['t0', 't1', 't2']);
+  assert.equal(g0.toJSON().teamMode, true);
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    seen.push(g0.current);
+    g0.nextTurn();
+  }
+  assert.deepEqual(seen, ['r1', 'b', 'g', 'r2', 'b', 'g']);
+
+  const solo3 = [{ id: 'x', name: 'X', side: 't0' }, { id: 'y', name: 'Y', side: 't1' }, { id: 'z', name: 'Z', side: 't2' }];
+  for (const [ps, opts] of [[players, {}], [players, { augments: true, untilLast: true }], [solo3, { augments: true }], [solo3, { untilLast: true }]]) {
+    for (let k = 0; k < 10; k++) {
+      const g = new Game(ps, 4, { ...opts, teamMode: true });
+      let steps = 0;
+      while (g.phase !== 'over' && steps++ < 30000) g.autoStep();
+      assert.equal(g.phase, 'over');
+      if (opts.untilLast) assert.equal(new Set(g.ranking).size, 3);
+    }
+  }
+});
+
+test('나가기(개인전): 그 사람 말은 판에서 사라지고 차례에서 빠짐', () => {
+  const g = new Game([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }], 4, {});
+  g.pieces.b[0] = piece(3);
+  g.nextTurn(); // b 차례
+  assert.equal(g.current, 'b');
+  g.removePlayer('b');
+  assert.deepEqual(g.pieces.b, []);
+  assert.deepEqual(g.forfeited, ['b']);
+  assert.equal(g.current, 'c');
+  assert.equal(g.phase, 'throw');
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    seen.push(g.current);
+    g.nextTurn();
+  }
+  assert.deepEqual(seen, ['c', 'a', 'c', 'a']);
+  assert.equal(g.toJSON().forfeited[0], 'b');
+});
+
+test('나가기(개인전 2명): 남은 사람이 바로 승리', () => {
+  const g = new Game(P, 4, {});
+  g.removePlayer('b');
+  assert.equal(g.phase, 'over');
+  assert.equal(g.winner, 'a');
+  assert.deepEqual(g.winners, ['a']);
+});
+
+test('나가기(꼴등 정하기): 나간 사람이 꼴등, 늦게 나간 사람이 더 위', () => {
+  const ps = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id.toUpperCase() }));
+  const g = new Game(ps, 2, { untilLast: true });
+  g.removePlayer('b');
+  g.removePlayer('d');
+  assert.equal(g.phase, 'throw');
+  let steps = 0;
+  while (g.phase !== 'over' && steps++ < 20000) g.autoStep();
+  assert.equal(g.phase, 'over');
+  assert.equal(g.ranking.length, 4);
+  assert.deepEqual(g.ranking.slice(2), ['d', 'b']);
+  assert.equal(g.loser, 'b');
+  assert.ok(['a', 'c'].includes(g.winner));
+});
+
+test('나가기(팀전): 팀원이 남으면 팀 차례를 모두 맡고, 팀이 다 나가면 기권', () => {
+  const ps = [
+    { id: 'r1', name: 'R1', side: 't0' }, { id: 'b1', name: 'B1', side: 't1' },
+    { id: 'r2', name: 'R2', side: 't0' }, { id: 'b2', name: 'B2', side: 't1' },
+  ];
+  const g = new Game(ps, 4, { teamMode: true, sideNames: { t0: '홍팀', t1: '청팀' } });
+  g.pieces.t0[0] = piece(4);
+  g.removePlayer('r1');
+  assert.equal(g.current, 'r2'); // r1 차례를 r2가 이어받음
+  assert.equal(g.pieces.t0[0].pos, 4); // 팀 말은 그대로
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    seen.push(g.current);
+    g.nextTurn();
+  }
+  assert.deepEqual(seen, ['r2', 'b1', 'r2', 'b2']);
+  g.removePlayer('r2');
+  assert.equal(g.phase, 'over');
+  assert.equal(g.winner, 't1');
+  assert.deepEqual(g.winners.sort(), ['b1', 'b2']);
+});
+
+test('나가기(증강전): 첫 증강 고르는 중에 나가도 판이 시작되고, 아무 때나 나가도 끝까지 진행됨', () => {
+  const ps = ['a', 'b', 'c'].map((id) => ({ id, name: id }));
+  const g = new Game(ps, 4, { augments: true });
+  g.pick('a', g.offers.a[0]);
+  g.pick('b', g.offers.b[0]);
+  g.removePlayer('c'); // 마지막으로 고르던 사람이 나감
+  assert.equal(g.phase, 'throw');
+  assert.equal(g.initialDraft, false);
+  assert.ok(['a', 'b'].includes(g.current));
+
+  for (const opts of [{}, { augments: true }, { augments: true, untilLast: true }]) {
+    for (let k = 0; k < 20; k++) {
+      const ids = ['p1', 'p2', 'p3', 'p4'];
+      const r = new Game(ids.map((id) => ({ id, name: id })), 4, opts);
+      const leaveAt = new Map(ids.slice(0, 2).map((id) => [Math.floor(Math.random() * 200), id]));
+      let steps = 0;
+      while (r.phase !== 'over' && steps < 30000) {
+        if (leaveAt.has(steps)) r.removePlayer(leaveAt.get(steps));
+        r.autoStep();
+        steps++;
+      }
+      assert.equal(r.phase, 'over', `${JSON.stringify(opts)} 끝나지 않음`);
+      if (opts.untilLast) assert.equal(new Set(r.ranking).size, 4 - 0);
+    }
+  }
+});

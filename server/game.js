@@ -104,6 +104,8 @@ function shuffle(arr, rng) {
   return a;
 }
 
+const MEDALS = ['🥇', '🥈', '🥉'];
+
 class Game {
   /**
    * 말은 "편(side)" 단위로 가진다. 개인전은 사람마다 편 하나, 팀전은 팀원이 한 편의 말을 함께 쓴다.
@@ -114,7 +116,10 @@ class Game {
    */
   constructor(players, pieceCount = 4, opts = {}) {
     if (typeof opts === 'function') opts = { rng: opts };
-    this.order = players.map((p) => p.id);
+    // rotation: 차례 순서(인원이 적은 팀은 같은 사람이 여러 번 나올 수 있음), order: 참가자(중복 없음)
+    this.rotation = players.map((p) => p.id);
+    this.order = [...new Set(this.rotation)];
+    this.teamMode = !!opts.teamMode;
     this.names = Object.fromEntries(players.map((p) => [p.id, p.name]));
     this.sideOf = Object.fromEntries(players.map((p) => [p.id, p.side ?? p.id]));
     this.sides = [...new Set(this.order.map((id) => this.sideOf[id]))];
@@ -137,6 +142,7 @@ class Game {
     this.untilLast = !!opts.untilLast;
     this.ranking = []; // 완주한 순서대로 편 (꼴등 정하기면 꼴등까지)
     this.loser = null; // 꼴등 편
+    this.forfeited = []; // 나가서 기권한 편 (나간 순서)
     this.seq = 0;
     this.log = [];
 
@@ -148,6 +154,7 @@ class Game {
     this.initialDraft = false; // 판 시작 때의 첫 선택 단계인지
     this.turnsOf = {}; // pid -> 내가 진행한 차례 수
     this.tiles = {}; // node -> tile type
+    this.trapBy = {}; // node -> 함정술사가 놓은 편 (그 편 말은 걸리지 않음)
     this.jinxed = new Set();
 
     if (this.augMode) {
@@ -171,7 +178,7 @@ class Game {
   }
 
   get current() {
-    return this.order[this.turn];
+    return this.rotation[this.turn];
   }
 
   /** 현재 차례인 사람의 편 */
@@ -305,6 +312,7 @@ class Game {
       }
     }
     this.phase = 'throw';
+    while (this.finished(this.side)) this.turn = (this.turn + 1) % this.rotation.length;
     this.startTurn();
     this.say(`${this.names[this.current]} 님부터 시작합니다.`);
   }
@@ -368,7 +376,7 @@ class Game {
         const prot = sim.dest !== DONE ? this.protection(sim.dest, side) : null;
         moves.push({
           resultIndex: ri, result: r, steps, from: p.pos, dest: sim.dest, path: sim.path, stack: group.length,
-          captures, joins, tile: sim.dest !== DONE ? this.tiles[sim.dest] ?? null : null, protectedBy: prot?.by ?? null,
+          captures, joins, tile: sim.dest !== DONE && this.trapBy[sim.dest] !== side ? this.tiles[sim.dest] ?? null : null, protectedBy: prot?.by ?? null,
         });
       }
     });
@@ -429,9 +437,10 @@ class Game {
     let tileHit = null;
 
     // 1) 특수 칸
-    const tile = dest !== DONE ? this.tiles[dest] : null;
+    const tile = dest !== DONE && this.trapBy[dest] !== side ? this.tiles[dest] : null;
     if (tile) {
       delete this.tiles[dest];
+      delete this.trapBy[dest];
       const info = TILES[tile];
       tileHit = { type: tile, node: dest, ignored: false };
       if (info.bad && this.has(pid, 'immune')) {
@@ -501,6 +510,15 @@ class Game {
           captured += hit;
           const avenger = this.sideMember(sid, 'revenge');
           if (avenger && this.ready(avenger, 'revenge')) this.augOf(avenger, 'revenge').revenge = true;
+          if (this.has(pid, 'plunder') && this.ready(pid, 'plunder')) {
+            const loot = this.plunder(pid, sid);
+            this.fire(pid, 'plunder');
+            if (loot) notes.push(loot);
+            else {
+              this.bonus++;
+              notes.push('💰 약탈자! 방해할 충전이 없어 대신 한 번 더');
+            }
+          }
         }
       }
     }
@@ -559,7 +577,7 @@ class Game {
     this.pending = [];
     this.bonus = 0;
     const place = this.ranking.length;
-    const left = this.sides.filter((s) => !this.ranking.includes(s));
+    const left = this.aliveSides();
     if (!this.winner) {
       this.winner = side;
       this.winners = this.order.filter((id) => this.sideOf[id] === side);
@@ -569,23 +587,85 @@ class Game {
       this.say(`🎉 ${this.sideNames[side]} 승리!`);
       return;
     }
-    const medal = ['🥇', '🥈', '🥉'][place - 1] ?? '🏅';
+    const medal = MEDALS[place - 1] ?? '🏅';
     if (left.length <= 1) {
       this.say(`${medal} ${this.sideNames[side]} ${place}등!`);
-      if (left.length === 1) {
-        this.ranking.push(left[0]);
-        this.loser = left[0];
-        this.say(`🐢 ${this.sideNames[left[0]]} 꼴등 확정!`);
-      }
-      this.phase = 'over';
+      this.conclude();
       return;
     }
     this.say(`${medal} ${this.sideNames[side]} ${place}등! 나머지끼리 꼴등을 가립니다.`);
     this.nextTurn();
   }
 
+  /** 완주했거나 기권해서 차례에서 빠진 편 */
   finished(side) {
-    return this.ranking.includes(side);
+    return this.ranking.includes(side) || this.forfeited.includes(side);
+  }
+
+  /** 아직 판에서 겨루는 편 */
+  aliveSides() {
+    return this.sides.filter((s) => !this.finished(s));
+  }
+
+  /**
+   * 겨루는 편이 하나 이하로 남았을 때 판을 끝낸다.
+   * 남은 편이 다음 순위(1등이 아직 없으면 승리), 꼴등 정하기면 기권한 편이 맨 아래(늦게 나간 편이 위).
+   */
+  conclude() {
+    this.pending = [];
+    this.bonus = 0;
+    for (const s of this.aliveSides()) {
+      this.ranking.push(s);
+      if (!this.winner) {
+        this.winner = s;
+        this.winners = this.order.filter((id) => this.sideOf[id] === s);
+        this.say(`🎉 ${this.sideNames[s]} 승리!`);
+      } else if (this.untilLast && this.forfeited.length) {
+        this.say(`${MEDALS[this.ranking.length - 1] ?? '🏅'} ${this.sideNames[s]} ${this.ranking.length}등!`);
+      }
+    }
+    if (this.untilLast) {
+      this.ranking.push(...[...this.forfeited].reverse());
+      this.loser = this.ranking.length > 1 ? this.ranking[this.ranking.length - 1] : null;
+      if (this.loser) this.say(`🐢 ${this.sideNames[this.loser]} 꼴등 확정!`);
+    }
+    this.phase = 'over';
+  }
+
+  /**
+   * 플레이어를 판에서 뺀다(나가기/연결 끊긴 뒤 30초).
+   * 팀원이 남아 있으면 그 팀원이 팀 차례를 모두 맡고, 없으면 그 편은 기권 — 말을 판에서 치우고 차례에서 빠진다.
+   */
+  removePlayer(pid) {
+    if (this.phase === 'over' || !this.order.includes(pid)) return;
+    const side = this.sideOf[pid];
+    const name = this.names[pid];
+    this.order = this.order.filter((p) => p !== pid);
+    this.drafters = this.drafters.filter((p) => p !== pid);
+    delete this.offers[pid];
+    this.jinxed.delete(pid);
+    const mate = this.order.find((p) => this.sideOf[p] === side);
+    if (mate) {
+      this.rotation = this.rotation.map((id) => (id === pid ? mate : id));
+      this.say(`🚪 ${name} 님이 나갔습니다. ${this.names[mate]} 님이 ${this.sideNames[side]} 차례를 모두 맡습니다.`);
+    } else {
+      this.forfeited.push(side);
+      this.pieces[side] = [];
+      for (const [node, by] of Object.entries(this.trapBy)) if (by === side) delete this.trapBy[node];
+      this.say(this.teamMode ? `🚪 ${name} 님이 나가서 ${this.sideNames[side]} 기권! 말을 판에서 치웁니다.` : `🚪 ${name} 님이 나가서 기권! 말을 판에서 치웁니다.`);
+    }
+    if (this.phase === 'draft' && !this.drafters.length) {
+      if (this.initialDraft) {
+        this.initialDraft = false;
+        if (this.aliveSides().length > 1) return this.beginAfterDraft();
+      } else this.phase = 'throw';
+    }
+    if (this.aliveSides().length <= 1) return this.conclude();
+    if (this.phase !== 'draft' && this.finished(this.side)) {
+      this.pending = [];
+      this.bonus = 0;
+      this.nextTurn();
+    }
   }
 
   /** 쓸 수 없는 결과(판에 말 없는 빽도, 끈끈이로 묶인 말뿐일 때 등)를 버리고, 남은 게 없으면 차례 넘김 */
@@ -610,7 +690,7 @@ class Game {
   nextTurn() {
     for (const p of this.pieces[this.side]) if (p.stuck > 0) p.stuck--;
     // 이미 완주한 편은 차례에서 빠진다
-    do this.turn = (this.turn + 1) % this.order.length;
+    do this.turn = (this.turn + 1) % this.rotation.length;
     while (this.finished(this.side));
     this.phase = 'throw';
     this.pending = [];
@@ -628,13 +708,16 @@ class Game {
       case 'choose': return this.phase === 'throw';
       case 'jinx': return (this.phase === 'throw' || this.phase === 'move') && !!this.jinxTarget(pid);
       case 'gust': return (this.phase === 'throw' || this.phase === 'move') && this.gustCandidates().length > 0;
+      case 'freeze': return (this.phase === 'throw' || this.phase === 'move') && this.freezeCandidates().length > 0;
+      case 'trapper': return (this.phase === 'throw' || this.phase === 'move') && this.trapCandidates().length > 0;
+      case 'lightning': return (this.phase === 'throw' || this.phase === 'move') && this.lightningCandidates().length > 0;
     }
     return false;
   }
 
   jinxTarget(pid) {
-    for (let k = 1; k < this.order.length; k++) {
-      const id = this.order[(this.turn + k) % this.order.length];
+    for (let k = 1; k < this.rotation.length; k++) {
+      const id = this.rotation[(this.turn + k) % this.rotation.length];
       if (this.sideOf[id] !== this.sideOf[pid] && !this.finished(this.sideOf[id])) return id;
     }
     return null;
@@ -657,6 +740,61 @@ class Game {
       }
     }
     return out;
+  }
+
+  /** 판 위 상대 말 묶음(칸마다 하나). pred로 거른다. */
+  oppGroups(pred = () => true) {
+    const out = [];
+    for (const sid of this.sides) {
+      if (sid === this.side) continue;
+      const seen = new Set();
+      for (const p of this.pieces[sid]) {
+        if (p.pos === HOME || p.pos === DONE || seen.has(p.pos)) continue;
+        seen.add(p.pos);
+        const grp = { side: sid, from: p.pos, piece: p };
+        if (pred(grp)) out.push(grp);
+      }
+    }
+    return out;
+  }
+
+  /** 빙결: 아직 얼지 않은 상대 묶음 */
+  freezeCandidates() {
+    return this.oppGroups((g) => !this.pieces[g.side].some((q) => q.pos === g.from && q.stuck > 0));
+  }
+
+  /** 번개: 방패·안전지대로 보호받지 않는 상대 묶음 */
+  lightningCandidates() {
+    return this.oppGroups((g) => !this.protection(g.from, this.side));
+  }
+
+  /** 함정술사: 상대 말 앞 1~3칸 중 비어 있고 함정을 놓을 수 있는 칸 */
+  trapCandidates() {
+    const out = [];
+    for (const g of this.oppGroups()) {
+      for (let k = 1; k <= 3; k++) {
+        const dest = simulate(g.piece, k).dest;
+        if (dest === DONE || dest === HOME || NO_TILE_NODES.has(dest) || this.tiles[dest] || this.occupied(dest)) continue;
+        out.push({ side: g.side, from: g.from, node: dest });
+      }
+    }
+    return out;
+  }
+
+  /** 약탈자: 잡힌 편의 충전된 능동 증강 하나의 충전을 없앤다(나는 얻지 않음). 문구를 돌려준다(없으면 null). */
+  plunder(pid, victimSide) {
+    const loot = [];
+    for (const vid of this.order) {
+      if (this.sideOf[vid] !== victimSide) continue;
+      for (const a of this.aug[vid] ?? []) {
+        if (AUG_BY_ID[a.id].kind === 'active' && a.charges > 0) loot.push({ vid, a });
+      }
+    }
+    if (!loot.length) return null;
+    const { vid, a } = loot[Math.floor(this.rng() * loot.length)];
+    const def = AUG_BY_ID[a.id];
+    a.charges--;
+    return `💰 약탈자! ${this.names[vid]} 님의 ${def.name} 충전을 없앰`;
   }
 
   useAbility(pid, id, choice) {
@@ -702,6 +840,49 @@ class Game {
         this.say(`${name}: 🌬️ 돌풍! ${this.sideNames[c.side]}의 말을 한 칸 뒤로 밀었습니다.`);
         break;
       }
+      case 'freeze': {
+        const cands = this.freezeCandidates();
+        const c = cands[Math.floor(this.rng() * cands.length)];
+        a.charges--;
+        for (const q of this.pieces[c.side]) if (q.pos === c.from) q.stuck = 1;
+        this.lastMove = { by: pid, side: c.side, from: c.from, dest: c.from, path: [], count: 0, captured: 0, freeze: true, seq: ++this.seq };
+        this.say(`${name}: ❄️ 빙결! ${this.sideNames[c.side]}의 말 하나가 얼어붙어 다음 차례에 움직일 수 없습니다.`);
+        break;
+      }
+      case 'trapper': {
+        const cands = this.trapCandidates();
+        const c = cands[Math.floor(this.rng() * cands.length)];
+        a.charges--;
+        this.tiles[c.node] = 'pit';
+        this.trapBy[c.node] = this.side;
+        // 두 번째는 끈끈이: 다른 칸(가능하면 다른 상대 말 앞)
+        const rest = cands.filter((x) => x.node !== c.node);
+        const c2 = rest.find((x) => x.side !== c.side || x.from !== c.from) ?? rest[0];
+        if (c2) {
+          this.tiles[c2.node] = 'sticky';
+          this.trapBy[c2.node] = this.side;
+        }
+        this.lastMove = { by: pid, side: c.side, from: c.node, dest: c.node, path: [], count: 0, captured: 0, trap: true, seq: ++this.seq };
+        this.say(`${name}: 🪤 함정술사! ${this.sideNames[c.side]}의 말 앞에 구덩이를 놓았습니다.`);
+        break;
+      }
+      case 'lightning': {
+        const cands = this.lightningCandidates();
+        const c = cands[Math.floor(this.rng() * cands.length)];
+        a.charges--;
+        let n = 0;
+        for (const q of this.pieces[c.side]) {
+          if (q.pos === c.from) {
+            q.pos = HOME;
+            q.trail = [];
+            q.stuck = 0;
+            n++;
+          }
+        }
+        this.lastMove = { by: pid, side: c.side, from: c.from, dest: HOME, path: [], count: 0, captured: 0, lightning: true, seq: ++this.seq };
+        this.say(`${name}: ⚡ 번개! ${this.sideNames[c.side]}의 말 ${n}개가 처음으로 돌아갔습니다.`);
+        break;
+      }
     }
   }
 
@@ -732,7 +913,7 @@ class Game {
     for (const a of this.aug[pid] ?? []) {
       if (!this.canUse(pid, a.id)) continue;
       if (a.id === 'choose') return this.useAbility(pid, a.id, 4);
-      if (a.id === 'jinx' || a.id === 'gust') return this.useAbility(pid, a.id, null);
+      if (['jinx', 'gust', 'freeze', 'trapper', 'lightning'].includes(a.id)) return this.useAbility(pid, a.id, null);
       if (a.id === 'reroll' && Math.max(...this.pending) <= 1) return this.useAbility(pid, a.id, null);
     }
     this.timeoutStep();
@@ -749,6 +930,7 @@ class Game {
     }
     return {
       order: this.order,
+      teamMode: this.teamMode,
       sides: this.sides,
       sideOf: this.sideOf,
       sideNames: this.sideNames,
@@ -767,6 +949,7 @@ class Game {
       untilLast: this.untilLast,
       ranking: this.ranking,
       loser: this.loser,
+      forfeited: this.forfeited,
       legalMoves: this.legalMoves(),
       log: this.log.slice(-40),
       augMode: this.augMode,

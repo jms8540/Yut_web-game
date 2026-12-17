@@ -6,21 +6,27 @@ const crypto = require('crypto');
 const express = require('express');
 const { Server } = require('socket.io');
 const { Game } = require('./game');
+const { AUGMENTS, TILES, DRAFT_TURNS, OFFER_COUNT } = require('./augments');
 
 const PORT = Number(process.env.PORT) || 3000;
-const MAX_PLAYERS = 4;
-const COLORS = ['red', 'blue', 'yellow', 'green'];
+const MAX_PLAYERS = 6; // 개인전 최대 인원
+const TEAM_SIZE = 2; // 팀당 인원
+const COLORS = ['red', 'blue', 'yellow', 'green', 'purple', 'orange'];
 const TEAMS = [
   { side: 'team0', name: '홍팀', color: 'red' },
   { side: 'team1', name: '청팀', color: 'blue' },
+  { side: 'team2', name: '녹팀', color: 'green' },
 ];
 const AWAY_GRACE_MS = 10_000; // 접속이 끊긴 플레이어 차례를 자동 진행하기 전 대기 시간
+const KICK_MS = 30_000; // 접속이 끊긴 뒤 이 시간 안에 돌아오지 않으면 퇴장(게임 중이면 기권)
 const AUTO_STEP_MS = 1_200;
 const TURN_MS = 10_000; // 차례마다 던지기/이동 제한 시간
 const DRAFT_MS = 20_000; // 증강 고르기 제한 시간
 const EMPTY_ROOM_TTL_MS = 2 * 60_000;
 
 const app = express();
+// 증강 도감(? 버튼)용 정적 데이터
+app.get('/api/augments', (_req, res) => res.json({ augments: AUGMENTS, tiles: TILES, draftTurns: DRAFT_TURNS, offerCount: OFFER_COUNT }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 const server = http.createServer(app);
 const io = new Server(server);
@@ -59,12 +65,14 @@ function view(room) {
     code: room.code,
     hostId: room.hostId,
     mode: room.mode,
+    maxPlayers: MAX_PLAYERS,
+    teamCount: room.teamCount ?? 2,
     augment: room.augment,
     gameNo: room.gameNo ?? 0,
     deadlineIn: room.deadline ? Math.max(0, room.deadline - Date.now()) : null,
     turnMs: room.game?.phase === 'draft' ? DRAFT_MS : TURN_MS,
     untilLast: room.untilLast,
-    teams: TEAMS.map(({ name, color }) => ({ name, color })),
+    teams: TEAMS.slice(0, room.teamCount ?? 2).map(({ name, color }) => ({ name, color })),
     pieceCount: room.pieceCount,
     players: room.players.map((p) => ({
       id: p.id,
@@ -73,6 +81,7 @@ function view(room) {
       team: p.team,
       connected: p.connected,
       left: p.left,
+      kickIn: !p.connected && !p.left && p.kickAt ? Math.max(0, p.kickAt - Date.now()) : null,
     })),
     chat: room.chat.slice(-50),
     game,
@@ -81,19 +90,36 @@ function view(room) {
 
 /** 인원이 적은 팀 번호 */
 function smallerTeam(room) {
-  const n0 = room.players.filter((p) => p.team === 0).length;
-  const n1 = room.players.filter((p) => p.team === 1).length;
-  return n1 < n0 ? 1 : 0;
+  let best = 0;
+  let bestN = Infinity;
+  for (let t = 0; t < (room.teamCount ?? 2); t++) {
+    const n = room.players.filter((p) => p.team === t).length;
+    if (n < bestN) [best, bestN] = [t, n];
+  }
+  return best;
 }
 
-/** 시작 순서와 편 정보. 팀전은 홍1 → 청1 → 홍2 → 청2 */
+/** 팀 구성이 시작 가능한지. 2:2는 2명씩 꽉 차야 하고, 2:2:2는 팀마다 1~2명이면 된다. 문제가 있으면 이유 문자열 */
+function teamProblem(room) {
+  const sizes = TEAMS.slice(0, room.teamCount ?? 2).map((_, ti) => room.players.filter((p) => p.team === ti).length);
+  if ((room.teamCount ?? 2) === 2) return sizes.every((n) => n === TEAM_SIZE) ? null : `2:2는 ${TEAM_SIZE}명씩 팀이 맞아야 시작할 수 있습니다.`;
+  if (sizes.some((n) => n > TEAM_SIZE)) return `한 팀은 최대 ${TEAM_SIZE}명입니다.`;
+  if (sizes.some((n) => n < 1)) return '2:2:2는 팀마다 1명 이상 있어야 시작할 수 있습니다.';
+  return null;
+}
+
+/**
+ * 시작 순서와 편 정보. 팀전은 홍1 → 청1 (→ 녹1) → 홍2 → 청2 (→ 녹2).
+ * 인원이 모자란 팀은 같은 사람이 매번 던져서 팀끼리는 항상 한 번씩 번갈아 차례가 돈다. (예: 2:1:1 → 홍1 청 녹 홍2 청 녹)
+ */
 function lineup(room) {
   if (room.mode !== 'team') return { players: room.players.map((p) => ({ id: p.id, name: p.name })), sideNames: {} };
-  const t0 = room.players.filter((p) => p.team === 0);
-  const t1 = room.players.filter((p) => p.team === 1);
-  if (t0.length !== 2 || t1.length !== 2) throw new Error('팀전은 2명씩 두 팀이 맞아야 시작할 수 있습니다.');
-  const players = [t0[0], t1[0], t0[1], t1[1]].map((p) => ({ id: p.id, name: p.name, side: TEAMS[p.team].side }));
-  const sideNames = Object.fromEntries(TEAMS.map((t) => [t.side, t.name]));
+  const used = TEAMS.slice(0, room.teamCount ?? 2);
+  const groups = used.map((_, ti) => room.players.filter((p) => p.team === ti));
+  const rounds = Math.max(...groups.map((m) => m.length));
+  const players = [];
+  for (let i = 0; i < rounds; i++) groups.forEach((m, ti) => players.push({ id: m[i % m.length].id, name: m[i % m.length].name, side: used[ti].side }));
+  const sideNames = Object.fromEntries(used.map((t) => [t.side, t.name]));
   return { players, sideNames };
 }
 
@@ -184,6 +210,8 @@ function removeRoomLater(room) {
 }
 
 function attach(socket, room, player) {
+  clearTimeout(player.kickTimer);
+  player.kickAt = null;
   player.connected = true;
   player.left = false;
   player.awaySince = null;
@@ -198,17 +226,26 @@ function leaveRoom(socket) {
   socket.data.code = null;
   if (!room) return;
   socket.leave(room.code);
-  const token = socket.data.token;
-  const player = room.players.find((p) => p.token === token);
-  tokenRoom.delete(token);
+  const player = room.players.find((p) => p.token === socket.data.token);
   if (!player) return;
+  kickPlayer(room, player);
+}
+
+/**
+ * 방에서 내보낸다. 게임 중이면 판에서 빠지고(팀원이 없으면 기권 — 말을 치움), 다시 들어올 수 없다.
+ * 이름·색은 판이 끝날 때까지 기록용으로 남겨 둔다.
+ */
+function kickPlayer(room, player) {
+  clearTimeout(player.kickTimer);
+  player.kickAt = null;
+  tokenRoom.delete(player.token);
+  player.token = `left:${crypto.randomUUID()}`;
+  player.connected = false;
   const inGame = room.game && room.game.phase !== 'over';
   if (inGame) {
-    // 게임 중 퇴장: 자리는 남기고 자동 진행
-    player.connected = false;
     player.left = true;
-    player.awaySince = Date.now();
-    player.token = `left:${crypto.randomUUID()}`;
+    room.game.removePlayer(player.id);
+    room.turnKey = null;
   } else {
     room.players = room.players.filter((p) => p !== player);
   }
@@ -216,13 +253,15 @@ function leaveRoom(socket) {
     const next = room.players.find((p) => p.connected);
     if (next) room.hostId = next.id;
   }
-  if (!room.players.some((p) => p.connected)) {
+  // 접속 중인 사람도, 돌아올 수 있는(30초 유예 중인) 사람도 없으면 방을 바로 지운다
+  if (!room.players.some((p) => p.connected || p.kickAt)) {
     clearTimeout(room.autoTimer);
     clearTimeout(room.deleteTimer);
     for (const p of room.players) tokenRoom.delete(p.token);
     rooms.delete(room.code);
     return;
   }
+  removeRoomLater(room);
   broadcast(room);
 }
 
@@ -260,7 +299,7 @@ io.on('connection', (socket) => {
     name = cleanName(name);
     if (!name) return fail('이름을 입력하세요.');
     leaveRoom(socket);
-    const room = { code: newCode(), hostId: myId, mode: 'solo', augment: false, untilLast: false, pieceCount: 4, players: [], chat: [], game: null };
+    const room = { code: newCode(), hostId: myId, mode: 'solo', augment: false, untilLast: false, pieceCount: 4, teamCount: 2, players: [], chat: [], game: null };
     const player = { id: myId, token, name, color: COLORS[0], team: 0 };
     room.players.push(player);
     rooms.set(room.code, room);
@@ -278,7 +317,7 @@ io.on('connection', (socket) => {
     let player = room.players.find((p) => p.token === token);
     if (!player) {
       if (room.game && room.game.phase !== 'over') return fail('이미 게임이 진행 중입니다.');
-      if (room.players.length >= MAX_PLAYERS) return fail('방이 가득 찼습니다. (최대 4명)');
+      if (room.players.filter((p) => !p.left).length >= MAX_PLAYERS) return fail(`방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)`);
       if (room.players.some((p) => p.name === name)) return fail('같은 이름이 이미 있습니다.');
       if (socket.data.code !== code) leaveRoom(socket);
       player = { id: myId, token, name, color: pickColor(room), team: smallerTeam(room) };
@@ -294,7 +333,7 @@ io.on('connection', (socket) => {
     socket.emit('room', null);
   });
 
-  on('settings', ({ pieceCount, mode, augment, untilLast }) => {
+  on('settings', ({ pieceCount, mode, augment, untilLast, teamCount }) => {
     const { room } = ctx();
     if (!room || room.hostId !== myId) return fail('방장만 바꿀 수 있습니다.');
     if (room.game && room.game.phase !== 'over') return;
@@ -304,10 +343,13 @@ io.on('connection', (socket) => {
     }
     if (typeof augment === 'boolean') room.augment = augment;
     if (typeof untilLast === 'boolean') room.untilLast = untilLast;
-    if ((mode === 'solo' || mode === 'team') && mode !== room.mode) {
-      room.mode = mode;
-      // 팀전으로 바꾸면 들어온 순서대로 번갈아 배정
-      if (mode === 'team') room.players.forEach((p, i) => (p.team = i % 2));
+    const nextMode = mode === 'solo' || mode === 'team' ? mode : room.mode;
+    const nextTeams = [2, 3].includes(Number(teamCount)) ? Number(teamCount) : room.teamCount ?? 2;
+    if (nextMode !== room.mode || nextTeams !== (room.teamCount ?? 2)) {
+      room.mode = nextMode;
+      room.teamCount = nextTeams;
+      // 팀전으로 바꾸거나 팀 수를 바꾸면 들어온 순서대로 번갈아 배정
+      if (nextMode === 'team') room.players.forEach((p, i) => (p.team = i % nextTeams));
     }
     broadcast(room);
   });
@@ -319,7 +361,7 @@ io.on('connection', (socket) => {
     const target = room.players.find((p) => p.id === (playerId ?? myId));
     if (!target) return;
     if (target !== player && room.hostId !== myId) return fail('다른 사람의 팀은 방장만 바꿀 수 있습니다.');
-    target.team = 1 - target.team;
+    target.team = (target.team + 1) % (room.teamCount ?? 2);
     broadcast(room);
   });
 
@@ -329,8 +371,12 @@ io.on('connection', (socket) => {
     if (room.game && room.game.phase !== 'over') return;
     room.players = room.players.filter((p) => !p.left);
     if (room.players.length < 2) return fail('2명 이상 모여야 시작할 수 있습니다.');
+    if (room.mode === 'team') {
+      const problem = teamProblem(room);
+      if (problem) return fail(problem);
+    }
     const { players, sideNames } = lineup(room);
-    room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment, untilLast: room.untilLast });
+    room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment, untilLast: room.untilLast, teamMode: room.mode === 'team' });
     room.gameNo = (room.gameNo ?? 0) + 1;
     room.draftDeadline = null;
     room.turnKey = null;
@@ -381,6 +427,14 @@ io.on('connection', (socket) => {
     if (!room || !player || player.socketId !== socket.id) return;
     player.connected = false;
     player.awaySince = Date.now();
+    // 30초 안에 돌아오지 않으면 퇴장 (그동안 차례는 자동 진행)
+    clearTimeout(player.kickTimer);
+    player.kickAt = Date.now() + KICK_MS;
+    player.kickTimer = setTimeout(() => {
+      if (player.connected || rooms.get(room.code) !== room || !room.players.includes(player)) return;
+      if (room.game && room.game.phase !== 'over') room.game.say(`⏱ ${player.name} 님이 30초 동안 돌아오지 않았습니다.`);
+      kickPlayer(room, player);
+    }, KICK_MS);
     if (room.hostId === player.id) {
       const next = room.players.find((p) => p.connected);
       if (next) room.hostId = next.id;
