@@ -11,8 +11,7 @@
 
   let me = null;
   let room = null;
-  let selResult = 0;
-  let selFrom = null;
+  let selFrom = null; // 고른 말 위치 (끗수는 실루엣을 눌러 고른다)
   let seenThrow = 0;
   let seenMove = 0;
   let seenRank = 0;
@@ -237,8 +236,24 @@
   // ---------- 게임 ----------
   const svg = $('#board');
 
-  function legalFor(ri) {
-    return (room.game.legalMoves || []).filter((m) => m.resultIndex === ri);
+  /** 지금 내가 할 수 있는 이동 전부 (끗수 상관없이) */
+  function myLegal() {
+    const g = room?.game;
+    return g && g.current === me && g.phase === 'move' ? g.legalMoves || [] : [];
+  }
+
+  /**
+   * 고른 말에서 갈 수 있는 곳들 — 남은 끗수마다 하나씩. 도착 칸이 같으면(윷·윷 등) 하나로 합치고 작은 끗수를 쓴다.
+   * 윷·모·추가 던지기로 끗수가 여러 개면 실루엣이 끗수마다 다 보이고, 누르는 곳의 끗수로 간다.
+   */
+  function targetsFrom(legal, from) {
+    const byDest = new Map();
+    for (const m of legal) {
+      if (m.from !== from) continue;
+      const cur = byDest.get(m.dest);
+      if (!cur || m.result < cur.result) byDest.set(m.dest, m);
+    }
+    return [...byDest.values()];
   }
 
   function renderGame() {
@@ -251,11 +266,12 @@
     const myTurn = g.current === me;
     const myMove = myTurn && g.phase === 'move';
 
-    if (selResult >= g.pending.length) selResult = 0;
     if (!myMove) selFrom = null;
-    const legal = myMove ? legalFor(selResult) : [];
+    const legal = myMove ? myLegal() : [];
     if (selFrom !== null && !legal.some((m) => m.from === selFrom)) selFrom = null;
-    if (myMove && selFrom === null && legal.length === 1) selFrom = legal[0].from;
+    // 움직일 수 있는 말이 하나뿐이면 바로 골라서 실루엣을 보여 준다
+    const froms = [...new Set(legal.map((m) => m.from))];
+    if (myMove && selFrom === null && froms.length === 1) selFrom = froms[0];
 
     renderPlayers(g, legal);
     renderThrow(g, myTurn);
@@ -448,8 +464,8 @@
     else if (!myTurn && teamGame) msg = `${g.sideNames[g.side]} · ${cur} 님 차례`;
     else if (!myTurn) msg = `${cur} 님 차례`;
     else if (g.phase === 'throw') msg = g.pending.length ? '한 번 더 던지세요!' : '내 차례 — 윷을 던지세요';
-    else if (selFrom !== null) msg = '갈 곳을 누르세요';
-    else msg = g.pending.length > 1 ? '끗수와 말을 마음대로 골라 쓰세요 (순서·나눠 쓰기 자유)' : '움직일 말을 고르세요';
+    else if (selFrom !== null) msg = g.pending.length > 1 ? '표시된 곳 중 아무 데나 누르세요 — 끗수 순서는 자유' : '갈 곳을 누르세요';
+    else msg = g.pending.length > 1 ? '말을 누르면 끗수마다 갈 수 있는 곳이 다 보여요' : '움직일 말을 고르세요';
     $('#turn-msg').textContent = msg;
 
     const pend = $('#pending');
@@ -458,14 +474,8 @@
       const b = document.createElement('button');
       b.className = 'rchip' + (r < 0 ? ' back' : r >= 4 ? ' bonus' : '');
       b.textContent = RN[r];
-      const canPick = myTurn && g.phase === 'move';
-      if (canPick && i === selResult) b.classList.add('on');
-      b.disabled = !canPick;
-      b.onclick = () => {
-        selResult = i;
-        selFrom = null;
-        render();
-      };
+      // 남은 끗수 표시용 (쓸 끗수는 판 위 실루엣을 눌러서 고른다)
+      b.disabled = true;
       pend.appendChild(b);
     });
 
@@ -517,7 +527,7 @@
     const freshMove = lm && lm.seq !== seenMove;
     let mover = null;
     const mySide = g.sideOf[me];
-    const selMove = selFrom === null ? null : legal.find((m) => m.from === selFrom);
+    const targets = selFrom === null ? [] : targetsFrom(legal, selFrom);
     for (const sid of g.sides) {
       const color = g.sideColors[sid];
       const counts = {};
@@ -537,7 +547,7 @@
           if (selFrom === pos) t.classList.add('selected');
         }
         // 잡을 상대 말: 말을 직접 눌러도 이동된다
-        if (selMove?.captures && !selMove.protectedBy && sid !== mySide && pos === selMove.dest) t.classList.add('capturable');
+        if (sid !== mySide && targets.some((m) => m.captures && !m.protectedBy && m.dest === pos)) t.classList.add('capturable');
         if (freshMove && sid === lm.side && pos === lm.dest) mover = t;
         layer.appendChild(t);
       }
@@ -591,31 +601,36 @@
     tl.innerHTML = '';
     pl.innerHTML = '';
     if (selFrom === null) return;
-    const m = legal.find((x) => x.from === selFrom);
-    if (!m) return;
-    m.path.slice(0, -1).forEach((n) => {
-      el('circle', { cx: POS[n][0], cy: POS[n][1], r: 6, class: 'path-dot' }, pl);
-    });
-    const [x, y] = POS[m.dest];
-    const tg = el('g', { class: 'target', transform: `translate(${x} ${y})`, 'data-target': '1' }, tl);
-    const isCapture = !!m.captures && !m.protectedBy && m.dest !== DONE;
-    if (isCapture) tg.classList.add('capture');
-    el('circle', { r: m.dest === DONE ? 26 : isCapture ? 32 : 28, class: 'target-ring' + (isCapture ? ' capture' : '') }, tg);
-    const tdef = m.tile && g.tileDefs?.[m.tile];
-    let label = null;
-    let warn = false;
-    if (m.dest === DONE) el('text', { y: 6, class: 'target-t' }, tg).textContent = '나기';
-    else if (m.protectedBy) [label, warn] = [m.protectedBy === 'shield' ? '🛡️ 방패에 막힘' : '🏯 못 잡음', true];
-    else if (isCapture) label = '⚔️ 잡기!';
-    else if (tdef) [label, warn] = [`${tdef.icon} ${tdef.name}`, tdef.bad];
-    else if (m.joins) label = '업기';
-    if (label) {
-      // 글자가 아니라 버튼처럼 보이는 알약 모양 (누르면 이동)
-      const w = label.length * 15 + 30;
-      const pos = el('g', { transform: 'translate(0 -46)' }, tg);
-      const pill = el('g', { class: 'pill ' + (isCapture ? 'capture' : warn ? 'warn' : '') }, pos);
-      el('rect', { x: -w / 2, y: -16, width: w, height: 32, rx: 16, class: 'pill-bg' }, pill);
-      el('text', { y: 6, class: 'pill-t' }, pill).textContent = label;
+    const targets = targetsFrom(legal, selFrom);
+    const dots = new Set();
+    for (const m of targets) for (const n of m.path.slice(0, -1)) if (n !== DONE) dots.add(n);
+    for (const t of targets) dots.delete(t.dest);
+    for (const n of dots) el('circle', { cx: POS[n][0], cy: POS[n][1], r: 6, class: 'path-dot' }, pl);
+    // 멀리 가는 곳부터 그려서 가까운 곳 라벨이 위에 오게
+    for (const m of [...targets].sort((a, b) => b.steps - a.steps)) {
+      const [x, y] = POS[m.dest];
+      const tg = el('g', { class: 'target', transform: `translate(${x} ${y})`, 'data-target': '1', 'data-ri': m.resultIndex }, tl);
+      const isCapture = !!m.captures && !m.protectedBy && m.dest !== DONE;
+      if (isCapture) tg.classList.add('capture');
+      el('circle', { r: m.dest === DONE ? 26 : isCapture ? 32 : 28, class: 'target-ring' + (isCapture ? ' capture' : '') }, tg);
+      // 이 실루엣에 쓰는 끗수
+      el('text', { y: 6, class: 'target-t' + (m.result < 0 ? ' back' : '') }, tg).textContent = RN[m.result];
+      const tdef = m.tile && g.tileDefs?.[m.tile];
+      let label = null;
+      let warn = false;
+      if (m.dest === DONE) label = '🏁 나기';
+      else if (m.protectedBy) [label, warn] = [m.protectedBy === 'shield' ? '🛡️ 방패에 막힘' : '🏯 못 잡음', true];
+      else if (isCapture) label = '⚔️ 잡기!';
+      else if (tdef) [label, warn] = [`${tdef.icon} ${tdef.name}`, tdef.bad];
+      else if (m.joins) label = '업기';
+      if (label) {
+        // 글자가 아니라 버튼처럼 보이는 알약 모양 (누르면 이동)
+        const w = label.length * 15 + 30;
+        const pos = el('g', { transform: 'translate(0 -46)' }, tg);
+        const pill = el('g', { class: 'pill ' + (isCapture ? 'capture' : warn ? 'warn' : '') }, pos);
+        el('rect', { x: -w / 2, y: -16, width: w, height: 32, rx: 16, class: 'pill-bg' }, pill);
+        el('text', { y: 6, class: 'pill-t' }, pill).textContent = label;
+      }
     }
   }
 
@@ -770,21 +785,31 @@
   }
 
   function pick(from) {
-    if (selFrom === from) return doMove();
+    if (selFrom === from) {
+      // 같은 말을 다시 눌렀을 때 갈 곳이 하나뿐이면 바로 간다
+      const targets = targetsFrom(myLegal(), from);
+      if (targets.length === 1) return doMove(targets[0].resultIndex);
+      return;
+    }
     selFrom = from;
     render();
   }
 
-  function doMove() {
-    if (selFrom === null) return;
-    socket.emit('move', { resultIndex: selResult, from: selFrom });
+  function doMove(resultIndex) {
+    if (selFrom === null || !Number.isInteger(resultIndex)) return;
+    socket.emit('move', { resultIndex, from: selFrom });
     selFrom = null;
   }
 
   function onBoardClick(e) {
     if (!room?.game) return;
-    if (e.target.closest('[data-target]')) return doMove();
-    if (e.target.closest('.token.capturable')) return doMove();
+    const tgt = e.target.closest('[data-ri]');
+    if (tgt) return doMove(Number(tgt.dataset.ri));
+    const cap = e.target.closest('.token.capturable');
+    if (cap) {
+      const m = targetsFrom(myLegal(), selFrom).find((x) => x.dest === Number(cap.dataset.from));
+      if (m) return doMove(m.resultIndex);
+    }
     const t = e.target.closest('.token.movable');
     if (t) return pick(Number(t.dataset.from));
     if (selFrom !== null) {

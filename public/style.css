@@ -600,3 +600,5 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 .throw-float:hover:not(:disabled) { background: #d4ff63; }
 .pcard.gave-up { opacity: 0.5; }
 .pcard.gave-up .pname { text-decoration: line-through; }
+#board .target-t { font-size: 18px; }
+#board .target-t.back { fill: var(--violet); }

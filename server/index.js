@@ -124,6 +124,11 @@ function lineup(room) {
 }
 
 function broadcast(room) {
+  // 게임이 끝나면 채팅을 비운다 (판마다 한 번)
+  if (room.game?.phase === 'over' && room.chatClearedNo !== room.gameNo) {
+    room.chatClearedNo = room.gameNo;
+    room.chat = [];
+  }
   scheduleAuto(room);
   io.to(room.code).emit('room', view(room));
 }
@@ -378,6 +383,7 @@ io.on('connection', (socket) => {
     const { players, sideNames } = lineup(room);
     room.game = new Game(players, room.pieceCount, { sideNames, augments: room.augment, untilLast: room.untilLast, teamMode: room.mode === 'team' });
     room.gameNo = (room.gameNo ?? 0) + 1;
+    room.chat = []; // 새 판은 깨끗한 채팅창으로
     room.draftDeadline = null;
     room.turnKey = null;
     broadcast(room);
