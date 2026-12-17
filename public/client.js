@@ -211,6 +211,7 @@
           ? '증강전: 시작하면 각자 증강 카드를 고르고, 판에는 함정과 좋은 칸이 깔립니다.'
           : '모두 모였으면 판을 시작하세요.'
         : '방장이 판을 시작하기를 기다리는 중…';
+    renderFeed($('#room-feed'), false);
   }
 
   // ---------- 게임 ----------
@@ -767,14 +768,20 @@
   }
 
   // ---------- 소식/채팅 ----------
-  function renderFeed() {
-    const feed = $('#feed');
+  /** 게임 화면: 진행 기록 + 채팅 / 대기실: 채팅만 */
+  function renderFeed(feed = $('#feed'), withLog = true) {
     const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
     const items = [
-      ...(room.game?.log || []).map((x) => ({ ...x, kind: 'log' })),
+      ...(withLog ? room.game?.log || [] : []).map((x) => ({ ...x, kind: 'log' })),
       ...room.chat.map((x) => ({ ...x, kind: 'chat' })),
     ].sort((a, b) => a.t - b.t).slice(-80);
     feed.innerHTML = '';
+    if (!withLog && !items.length) {
+      const d = document.createElement('div');
+      d.className = 'fitem log';
+      d.textContent = '아직 대화가 없어요. 먼저 인사해 보세요 👋';
+      feed.appendChild(d);
+    }
     for (const it of items) {
       const d = document.createElement('div');
       d.className = 'fitem ' + it.kind;
@@ -788,13 +795,15 @@
     }
     if (nearBottom) feed.scrollTop = feed.scrollHeight;
   }
-  $('#chat-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const inp = $('#chat-input');
-    const text = inp.value.trim();
-    if (text) socket.emit('chat', { text });
-    inp.value = '';
-  });
+  for (const [form, input] of [['#chat-form', '#chat-input'], ['#room-chat-form', '#room-chat-input']]) {
+    $(form).addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = $(input);
+      const text = inp.value.trim();
+      if (text) socket.emit('chat', { text });
+      inp.value = '';
+    });
+  }
 
   // ---------- 제한 시간 ----------
   function tickTimer() {

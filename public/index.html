@@ -39,6 +39,7 @@
 
   <!-- 대기실 -->
   <section id="screen-room" class="screen hidden">
+    <div class="room-layout">
     <div class="room-card">
       <header class="room-head">
         <div>
@@ -69,6 +70,16 @@
         <button id="btn-leave" class="btn ghost">나가기</button>
         <button id="btn-start" class="btn primary">판 시작</button>
       </div>
+    </div>
+
+    <div class="room-chat feed-box">
+      <div class="room-chat-head">💬 대기실 채팅</div>
+      <div id="room-feed" class="feed"></div>
+      <form id="room-chat-form" class="chat-form">
+        <input id="room-chat-input" maxlength="200" placeholder="모이는 동안 한마디…" autocomplete="off" />
+        <button class="btn small">보내기</button>
+      </form>
+    </div>
     </div>
   </section>
 

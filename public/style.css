@@ -147,6 +147,18 @@ input::placeholder { color: var(--placeholder); }
 input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 0 0 0 4px var(--focus-ring); }
 
 /* ---------- 첫 화면 / 대기실 ---------- */
+/* 대기실: 방 카드 + 채팅 카드 (좁은 화면에서는 위아래) */
+.room-layout { display: flex; gap: 1.2rem; align-items: stretch; justify-content: center; width: min(820px, 100%); }
+.room-layout .room-card { flex: 0 1 420px; }
+.room-chat { flex: 1 1 320px; max-width: 380px; display: flex; flex-direction: column; min-height: 320px; }
+.room-chat-head { padding: 0.9rem 1rem 0.2rem; font-weight: 800; font-size: 0.92rem; }
+.room-chat .feed { flex: 1; height: auto; min-height: 180px; }
+@media (max-width: 860px) {
+  .room-layout { flex-direction: column; align-items: center; }
+  .room-layout .room-card, .room-chat { flex: none; width: min(420px, 100%); max-width: none; }
+  .room-chat { min-height: 0; }
+  .room-chat .feed { height: 180px; flex: none; }
+}
 #screen-home, #screen-room { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 2rem 1rem; }
 .home-card, .room-card {
   position: relative;
