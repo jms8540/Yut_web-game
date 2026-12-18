@@ -276,6 +276,8 @@
     renderPlayers(g, legal);
     renderThrow(g, myTurn);
     renderTiles(g);
+    if (g.augMode) renderWalls(g);
+    renderTurnInfo(g);
     renderPieces(g, legal);
     renderTargets(g, legal);
     renderMyAug(g);
@@ -563,7 +565,12 @@
       else if (lm.freeze) banner('❄️ 빙결!', true);
       else if (lm.trap) banner('🪤 함정 설치!', true);
       else if (lm.lightning) banner('⚡ 번개!', true);
+      else if (lm.reflect) banner('🪞 반사!', true);
+      else if (lm.wall) banner('🧱 바리케이드!', false);
+      else if (lm.supply) banner('🎁 보급!', false);
+      else if (lm.gamble) banner(lm.gamble === 'win' ? '🎰 승부 성공!' : lm.gamble === 'lose' ? '🎰 아쉬워…' : '🎰 제자리', lm.gamble === 'lose');
       else if (lm.blocked) banner(lm.blocked === 'shield' ? '🛡️ 막혔다!' : '🏯 안전지대!', true);
+      else if (lm.tile?.reflected) banner('🪞 함정 반사!', true);
       else if (tdef) banner(`${tdef.icon} ${lm.tile.ignored ? '함정 부숨!' : tdef.name + '!'}`, tdef.bad && !lm.tile.ignored);
       else if (lm.dest === DONE) banner('완주!', false);
       if (!lm.captured && lm.dest !== DONE && lm.count > 1) Sound.play('stack');
@@ -595,6 +602,21 @@
     animating = setInterval(tick, 170);
   }
 
+  /** 판 구석: 전체 몇 턴째인지, (증강전) 내 몇 번째 차례인지와 다음 증강까지 남은 턴 */
+  function renderTurnInfo(g) {
+    const box = $('#turn-info');
+    const parts = [];
+    if (g.turnNo) parts.push(`전체 ${g.turnNo}턴`);
+    if (g.augMode && g.order.includes(me) && g.turnsOf) {
+      const done = g.turnsOf[me] ?? 0;
+      const nextAt = (g.draftTurns || []).find((t) => t > done);
+      parts.push(done ? `내 턴 ${done}번째` : "내 턴 아직");
+      parts.push(nextAt ? `다음 증강 ${nextAt - done}턴 뒤` : '증강 다 모음');
+    }
+    box.textContent = parts.join(' · ');
+    box.classList.toggle('hidden', !parts.length || g.phase === 'over');
+  }
+
   function renderTargets(g, legal) {
     const tl = $('#layer-targets');
     const pl = $('#layer-path');
@@ -623,6 +645,7 @@
       else if (isCapture) label = '⚔️ 잡기!';
       else if (tdef) [label, warn] = [`${tdef.icon} ${tdef.name}`, tdef.bad];
       else if (m.joins) label = '업기';
+      else if (m.walled) [label, warn] = ['🧱 벽에 막힘', true];
       if (label) {
         // 글자가 아니라 버튼처럼 보이는 알약 모양 (누르면 이동)
         const w = label.length * 15 + 30;
@@ -639,20 +662,27 @@
 
   /** 충전/대기 상태 문구 */
   function augStatus(def, a, short = false) {
+    const every = a.every || def.every; // 1:1·2:2에선 서버가 늦춘 주기를 보내 준다
+    if (def.id === 'savings') {
+      if (a.bank == null) return short ? ' (빈 통장)' : '통장이 비어 있어요';
+      return short ? ` (${RN[a.bank]})` : `통장: ${RN[a.bank]}${a.bankIn ? ` · ${a.bankIn}턴 뒤 이자` : ' · 최대'}`;
+    }
     if (def.kind === 'active') {
       if (a.charges > 0) return short ? ' ●' : '사용 가능';
       if (!def.every) return short ? ' (사용함)' : '이미 사용함';
-      const left = def.every - (a.turns % def.every);
+      const left = every - (a.turns % every);
       return short ? ` (${left}턴)` : `${left}턴 뒤 충전`;
     }
     if (def.id === 'shield') {
       if (a.charges > 0) return short ? ' ●' : '방패 준비됨';
-      const left = def.every - (a.turns % def.every);
+      const left = every - (a.turns % every);
       return short ? ` (${left}턴)` : `${left}턴 뒤 충전`;
     }
+    if (def.id === 'shortcut') return short ? ` (${a.left}회)` : `지름길 ${a.left}회 남음`;
+    if (def.id === 'underdog') return short ? (a.active ? ' ●' : '') : a.active ? '발동 중 (앞선 편이 있음)' : '앞선 편이 없어 쉬는 중';
     if (def.id === 'doublethrow') {
-      const left = def.every - (a.turns % def.every);
-      return short ? ` (${left}턴)` : left === def.every ? '이번 차례 발동!' : `${left}턴 뒤 발동`;
+      const left = every - (a.turns % every);
+      return short ? ` (${left}턴)` : left === every ? '이번 차례 발동!' : `${left}턴 뒤 발동`;
     }
     if (def.cooldown && a.rest > 0) return short ? ` (쉼 ${a.rest})` : `${a.rest}턴 쉬는 중`;
     return short ? '' : '항상 적용';
@@ -681,11 +711,36 @@
     hideTip();
     if (!g.augMode) return;
     for (const [node, type] of Object.entries(g.tiles || {})) {
-      const def = g.tileDefs[type];
+      let def = g.tileDefs[type];
       const [x, y] = POS[node];
-      const t = el('g', { class: 'tile ' + (def.bad ? 'bad' : 'good'), transform: `translate(${x} ${y})` }, layer);
+      const sup = g.supply?.[node];
+      if (sup) {
+        // 보급 칸: 주인 편만 밟을 수 있다
+        const mine = sup.side === g.sideOf[me];
+        def = { ...def, name: `보급 ${def.name} (${g.sideNames[sup.side]} 전용)`, desc: `${def.desc} · ${mine ? '나만' : '그 편만'} 밟을 수 있어요 · ${sup.left}턴 뒤 사라짐` };
+      }
+      const t = el('g', { class: 'tile ' + (def.bad ? 'bad' : 'good') + (sup ? ' supply' + (sup.side === g.sideOf[me] ? ' mine' : ' theirs') : ''), transform: `translate(${x} ${y})` }, layer);
       el('circle', { r: 17, class: 'tile-bg' }, t);
       el('text', { y: 6, class: 'tile-t' }, t).textContent = def.icon;
+      if (sup) el('text', { x: 15, y: -11, class: 'tile-left' }, t).textContent = sup.left;
+      t.addEventListener('mouseenter', () => showTip(t, def));
+      t.addEventListener('mouseleave', hideTip);
+      t.addEventListener('click', (e) => {
+        e.stopPropagation();
+        showTip(t, def);
+      });
+    }
+  }
+
+  /** 바리케이드 벽 */
+  function renderWalls(g) {
+    const layer = $('#layer-tiles');
+    for (const [node, w] of Object.entries(g.walls || {})) {
+      const [x, y] = POS[node];
+      const t = el('g', { class: 'wall', transform: `translate(${x} ${y})` }, layer);
+      el('rect', { x: -19, y: -19, width: 38, height: 38, rx: 9, class: 'wall-bg' }, t);
+      el('text', { y: 7, class: 'tile-t' }, t).textContent = '🧱';
+      const def = { icon: '🧱', name: `바리케이드 (${g.sideNames[w.side]})`, desc: '세운 편의 다음 차례까지 상대 말은 이 칸을 넘지 못하고 멈춰요.', bad: true };
       t.addEventListener('mouseenter', () => showTip(t, def));
       t.addEventListener('mouseleave', hideTip);
       t.addEventListener('click', (e) => {
@@ -729,7 +784,18 @@
       item.querySelector('.ma-desc').textContent = def.desc;
       const actions = item.querySelector('.ma-actions');
       if (def.kind === 'active') {
-        const opts = def.id === 'choose' ? [[1, '도'], [2, '개'], [3, '걸'], [4, '윷']] : [[null, '능력 쓰기']];
+        let opts = def.id === 'choose' ? [[1, '도'], [2, '개'], [3, '걸'], [4, '윷']] : [[null, '능력 쓰기']];
+        if (def.id === 'savings') {
+          // 비었으면 남은 도·개·걸 중 넣을 것, 차 있으면 꺼내기
+          const seen = new Set();
+          opts = a.bank == null
+            ? (g.current === me && g.phase === 'move' ? g.pending : [])
+                .map((r, i) => [i, r])
+                .filter(([, r]) => r >= 1 && r <= 3 && !seen.has(r) && seen.add(r))
+                .map(([i, r]) => [i, `${RN[r]} 넣기`])
+            : [['out', `${RN[a.bank]} 꺼내 쓰기`]];
+          if (!opts.length) opts = [[null, '도·개·걸이 나오면 넣을 수 있어요']];
+        }
         for (const [choice, label] of opts) {
           const b = document.createElement('button');
           b.className = 'btn small' + (a.canUse ? ' primary' : '');
