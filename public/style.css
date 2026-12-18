@@ -503,11 +503,12 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 }
 .theme-toggle:hover { transform: scale(1.08); }
 
-/* ---------- 소리 버튼 ---------- */
+/* ---------- 소리 버튼 (다크모드 버튼 옆, 왼쪽 아래) ---------- */
 .sound-btn {
-  position: fixed; top: 14px; right: 14px; z-index: 30;
-  width: 42px; height: 42px; border-radius: 50%; border: 0; cursor: pointer;
-  background: var(--surface); box-shadow: var(--shadow); font-size: 1.1rem; line-height: 1;
+  position: fixed; left: 66px; bottom: 16px; z-index: 30;
+  width: 42px; height: 42px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+  background: var(--surface); color: var(--ink); font-size: 1.1rem; line-height: 1;
+  box-shadow: var(--shadow), inset 0 0 0 1.5px var(--line);
   transition: transform 0.12s;
 }
 .sound-btn:active { transform: scale(0.92); }
@@ -530,7 +531,7 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 
 /* ---------- 증강 도감 ---------- */
 .help-btn {
-  position: fixed; left: 66px; bottom: 16px; z-index: 30;
+  position: fixed; left: 116px; bottom: 16px; z-index: 30;
   width: 42px; height: 42px; border-radius: 50%; border: 0; padding: 0;
   background: var(--surface); color: var(--ink); font: 800 1.15rem var(--display, inherit); line-height: 1; cursor: pointer;
   box-shadow: var(--shadow), inset 0 0 0 1.5px var(--line); transition: transform 0.15s;
@@ -616,3 +617,53 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 #board .tile-left { font-size: 12px; font-weight: 800; text-anchor: middle; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
 #board .wall { cursor: help; }
 #board .wall-bg { fill: var(--surface); stroke: #b5651d; stroke-width: 3; filter: drop-shadow(0 3px 4px var(--drop)); }
+
+/* ---------- 증강 ↔ 채팅 넘겨 보기 ---------- */
+/* 넓은 화면: 감싼 상자를 없는 셈 치고 예전 순서(증강 → 던지기 → 채팅) 그대로 */
+.swipe-wrap, .swipe { display: contents; }
+.swipe-tabs { display: none; }
+.side > .players { order: 0; }
+.side .my-aug { order: 1; }
+.side > .throw-box { order: 2; }
+.side .game-feed { order: 3; }
+.side > .quit { order: 4; }
+
+@media (max-width: 860px) {
+  /* 모바일: 증강 상자 자리에서 옆으로 밀면 채팅이 나온다 */
+  .swipe-wrap { display: flex; flex-direction: column; gap: 0.45rem; order: 1; min-width: 0; }
+  .swipe-tabs { display: flex; gap: 0.35rem; }
+  .swipe-wrap:has(#my-aug.hidden) .swipe-tabs { display: none; }
+  .swipe-tab {
+    position: relative; font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer;
+    border: 0; border-radius: 999px; padding: 0.32rem 0.85rem;
+    background: var(--surface); color: var(--ink-soft); box-shadow: inset 0 0 0 1.5px var(--line);
+  }
+  .swipe-tab.on { background: var(--fill); color: var(--on-fill-accent); box-shadow: none; }
+  .swipe-tab .unread {
+    position: absolute; top: 2px; right: 4px; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--danger); box-shadow: 0 0 0 2px var(--surface);
+  }
+  .swipe {
+    display: flex; align-items: stretch; gap: 0.8rem;
+    overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    /* 그림자가 잘리지 않게 살짝 여유 */
+    padding: 4px; margin: -4px;
+  }
+  .swipe::-webkit-scrollbar { display: none; }
+  .swipe > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+  .swipe .game-feed { display: flex; flex-direction: column; }
+  /* 채팅 글이 늘어도 상자 높이는 증강 상자에 맞추고 안에서 스크롤 */
+  .swipe .game-feed .feed { flex: 1 1 auto; height: 0; min-height: 150px; }
+}
+
+/* 방 번호: 누르면 번호만 복사 */
+button.room-code { border: 0; padding: 0; color: inherit; cursor: copy; text-align: left; }
+button.room-code:active { transform: scale(0.97); }
+@media (max-width: 860px) {
+  /* 모바일: 왼쪽 아래 둥근 버튼(다크모드·소리·도감)을 조금 작게 */
+  .theme-toggle, .sound-btn, .help-btn { width: 36px; height: 36px; bottom: 12px; font-size: 1rem; }
+  .theme-toggle { left: 12px; }
+  .sound-btn { left: 54px; }
+  .help-btn { left: 96px; }
+}

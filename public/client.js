@@ -95,6 +95,17 @@
       prompt('이 링크를 친구에게 보내세요', url);
     }
   };
+  // 방 번호를 누르면 번호만 복사
+  $('#room-code').onclick = async () => {
+    const code = room?.code;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      toast(`방 번호를 복사했습니다: ${code}`);
+    } catch {
+      prompt('방 번호', code);
+    }
+  };
   const leave = () => {
     socket.emit('leave');
     history.replaceState(null, '', location.pathname);
@@ -283,6 +294,8 @@
     renderMyAug(g);
     renderDraft(g);
     renderFeed();
+    syncSwipe();
+    noteUnread();
 
     // 꼴등 정하기: 누가 새로 완주하면 알려 준다
     const rk = g.ranking || [];
@@ -1033,6 +1046,42 @@
     }
     if (nearBottom) feed.scrollTop = feed.scrollHeight;
   }
+  // ---------- 모바일: 증강 ↔ 채팅 넘겨 보기 ----------
+  const swipe = $('#swipe');
+  const swipeTabs = [...document.querySelectorAll('.swipe-tab')];
+  const unreadDot = $('.swipe-tab .unread');
+  let seenChatT = 0; // 채팅 쪽을 마지막으로 봤을 때까지의 가장 늦은 글 시각
+  let augShown = false;
+  const swipePage = () => Math.round(swipe.scrollLeft / Math.max(1, swipe.clientWidth));
+  /** 증강 상자가 새로 생기면 증강 쪽부터 보여 준다 */
+  function syncSwipe() {
+    const shown = !$('#my-aug').classList.contains('hidden');
+    if (shown && !augShown) {
+      swipe.scrollLeft = 0;
+      swipeTabs.forEach((t, i) => t.classList.toggle('on', i === 0));
+    }
+    augShown = shown;
+  }
+  /** 지금 채팅 쪽을 보고 있는지 (넓은 화면이거나 증강이 없으면 항상 보이는 셈) */
+  const chatVisible = () => {
+    if (getComputedStyle(swipe).display !== 'flex' || $('#my-aug').classList.contains('hidden')) return true;
+    return swipePage() === 1;
+  };
+  function noteUnread() {
+    const chat = room?.chat || [];
+    if (chatVisible()) seenChatT = chat.reduce((m, c) => Math.max(m, c.t), seenChatT);
+    const fresh = chat.some((c) => c.t > seenChatT && c.from !== me);
+    unreadDot.classList.toggle('hidden', !fresh);
+  }
+  swipe.addEventListener('scroll', () => {
+    const page = swipePage();
+    swipeTabs.forEach((t, i) => t.classList.toggle('on', i === page));
+    if (page === 1) noteUnread();
+  }, { passive: true });
+  for (const t of swipeTabs) {
+    t.onclick = () => swipe.scrollTo({ left: Number(t.dataset.page) * swipe.clientWidth, behavior: 'smooth' });
+  }
+
   for (const [form, input] of [['#chat-form', '#chat-input'], ['#room-chat-form', '#room-chat-input']]) {
     $(form).addEventListener('submit', (e) => {
       e.preventDefault();

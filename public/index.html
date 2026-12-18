@@ -44,7 +44,7 @@
       <header class="room-head">
         <div>
           <div class="label">방 번호</div>
-          <div id="room-code" class="room-code"></div>
+          <button id="room-code" class="room-code" type="button" title="눌러서 방 번호 복사"></button>
         </div>
         <button id="btn-copy" class="btn small">초대 링크 복사</button>
       </header>
@@ -96,7 +96,23 @@
       <aside class="side">
         <div id="players" class="players"></div>
 
-        <div id="my-aug" class="my-aug hidden"></div>
+        <!-- 넓은 화면: 그대로 세로로 / 모바일: 증강 ↔ 채팅을 옆으로 넘겨 본다 -->
+        <div class="swipe-wrap">
+          <div class="swipe-tabs" role="tablist">
+            <button type="button" class="swipe-tab on" data-page="0">✨ 내 증강</button>
+            <button type="button" class="swipe-tab" data-page="1">💬 채팅<i class="unread hidden"></i></button>
+          </div>
+          <div id="swipe" class="swipe">
+            <div id="my-aug" class="my-aug hidden"></div>
+            <div class="feed-box game-feed">
+              <div id="feed" class="feed"></div>
+              <form id="chat-form" class="chat-form">
+                <input id="chat-input" maxlength="200" placeholder="한마디…" autocomplete="off" />
+                <button class="btn small">보내기</button>
+              </form>
+            </div>
+          </div>
+        </div>
 
         <div class="throw-box">
           <div id="sticks" class="sticks"></div>
@@ -104,14 +120,6 @@
           <div id="turn-msg" class="turn-msg"></div>
           <div id="pending" class="pending"></div>
           <button id="btn-throw" class="btn primary big">윷 던지기</button>
-        </div>
-
-        <div class="feed-box">
-          <div id="feed" class="feed"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" maxlength="200" placeholder="한마디…" autocomplete="off" />
-            <button class="btn small">보내기</button>
-          </form>
         </div>
         <button id="btn-quit" class="btn ghost small quit">판에서 나가기</button>
       </aside>
