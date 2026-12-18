@@ -108,17 +108,28 @@ function teamProblem(room) {
   return null;
 }
 
+/** 배열을 섞은 새 배열 */
+function shuffled(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 /**
- * 시작 순서와 편 정보. 팀전은 홍1 → 청1 (→ 녹1) → 홍2 → 청2 (→ 녹2).
+ * 시작 순서와 편 정보. 순서는 판마다 무작위.
+ * 개인전은 사람 순서를 섞고, 팀전은 팀 순서와 팀 안 순서를 섞은 뒤 팀끼리 번갈아 (예: 청1 → 홍1 → 청2 → 홍2).
  * 인원이 모자란 팀은 같은 사람이 매번 던져서 팀끼리는 항상 한 번씩 번갈아 차례가 돈다. (예: 2:1:1 → 홍1 청 녹 홍2 청 녹)
  */
 function lineup(room) {
-  if (room.mode !== 'team') return { players: room.players.map((p) => ({ id: p.id, name: p.name })), sideNames: {} };
+  if (room.mode !== 'team') return { players: shuffled(room.players).map((p) => ({ id: p.id, name: p.name })), sideNames: {} };
   const used = TEAMS.slice(0, room.teamCount ?? 2);
-  const groups = used.map((_, ti) => room.players.filter((p) => p.team === ti));
-  const rounds = Math.max(...groups.map((m) => m.length));
+  const groups = shuffled(used.map((t, ti) => ({ side: t.side, members: shuffled(room.players.filter((p) => p.team === ti)) })));
+  const rounds = Math.max(...groups.map((g) => g.members.length));
   const players = [];
-  for (let i = 0; i < rounds; i++) groups.forEach((m, ti) => players.push({ id: m[i % m.length].id, name: m[i % m.length].name, side: used[ti].side }));
+  for (let i = 0; i < rounds; i++) for (const { side, members: m } of groups) players.push({ id: m[i % m.length].id, name: m[i % m.length].name, side });
   const sideNames = Object.fromEntries(used.map((t) => [t.side, t.name]));
   return { players, sideNames };
 }

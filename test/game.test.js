@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Game, simulate, throwSticks, HOME, DONE } = require('../server/game');
+const { AUGMENTS } = require('../server/augments');
 
 const P = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
 const piece = (pos, trail = pos === HOME ? [] : [pos]) => ({ pos, trail });
@@ -506,4 +507,361 @@ test('나가기(증강전): 첫 증강 고르는 중에 나가도 판이 시작�
       if (opts.untilLast) assert.equal(new Set(r.ranking).size, 4 - 0);
     }
   }
+});
+
+/** 증강 없이(능력 영향 없이) 칸 효과만 시험하는 증강전 판 */
+function plainAugGame() {
+  const g = new Game(P, 4, { augments: true });
+  g.pick('a', g.offers.a[0]);
+  g.pick('b', g.offers.b[0]);
+  g.aug.a = [];
+  g.aug.b = [];
+  g.tiles = {};
+  g.trapBy = {};
+  g.trapAge = {};
+  g.pieces.a.forEach((p) => Object.assign(p, piece(HOME)));
+  g.pieces.b.forEach((p) => Object.assign(p, piece(HOME)));
+  g.turn = g.rotation.indexOf('b');
+  return g;
+}
+
+test('함정술사: 놓은 함정은 한 번 밟히면 사라지고 다시 깔리지 않음', () => {
+  const g = plainAugGame();
+  g.addTrap(3, 'pit', 'a');
+  give(g, 3); // 걸: 출발 → 3번 칸
+  g.move('b', 0, HOME);
+  assert.equal(g.lastMove.tile?.type, 'pit');
+  assert.deepEqual(g.tiles, {}, '밟힌 함정이 다른 칸에 다시 생기면 안 됨');
+  assert.deepEqual(g.trapBy, {});
+});
+
+test('기본 칸은 밟히면 다른 칸으로 옮겨 감 (개수 유지)', () => {
+  const g = plainAugGame();
+  g.tiles = { 2: 'sticky' };
+  give(g, 2); // 개: 출발 → 2번 칸
+  g.move('b', 0, HOME);
+  assert.equal(Object.keys(g.tiles).length, 1);
+  assert.equal(g.tiles[2], undefined);
+});
+
+test('함정술사: 편마다 판 위에 최대 4개, 넘치면 오래된 것부터 사라짐', () => {
+  const g = plainAugGame();
+  for (const n of [2, 3, 4, 6, 7]) g.addTrap(n, 'pit', 'a');
+  g.addTrap(8, 'sticky', 'b');
+  const mine = Object.keys(g.trapBy).filter((n) => g.trapBy[n] === 'a').map(Number).sort((x, y) => x - y);
+  assert.deepEqual(mine, [3, 4, 6, 7]);
+  assert.equal(g.tiles[2], undefined, '가장 오래된 함정은 사라짐');
+  assert.equal(g.trapBy[8], 'b', '다른 편 함정은 그대로');
+});
+
+test('함정술사: 오래 끌어도 판이 함정으로 차지 않음 (기본 5칸 + 편마다 4칸 이하)', () => {
+  const ids = ['a', 'b', 'c'];
+  for (let k = 0; k < 150; k++) {
+    const g = new Game(ids.map((id) => ({ id, name: id })), 4, { augments: true });
+    for (const pid of ids) g.pick(pid, g.offers[pid][0]);
+    g.aug[ids[k % 3]][0] = { id: 'trapper', charges: 0, turns: 0, revenge: false }; // 한 명은 반드시 함정술사
+    let steps = 0;
+    while (g.phase !== 'over' && steps++ < 30000) {
+      g.autoStep();
+      const trapSides = new Set(Object.values(g.trapBy));
+      for (const s of trapSides) assert.ok(Object.values(g.trapBy).filter((x) => x === s).length <= 4);
+      const base = Object.keys(g.tiles).filter((n) => !g.supplyBy[n]).length; // 보급 칸은 따로 사라지므로 뺀다
+      assert.ok(base <= 5 + 4 * trapSides.size, `칸 ${base}개`);
+    }
+    assert.equal(g.phase, 'over');
+  }
+});
+
+// ---------- 새 증강 6종 ----------
+const giveAug = (g, pid, id, extra = {}) => g.aug[pid].push({ id, charges: 0, turns: 0, revenge: false, ...extra });
+
+test('반사: 훼방·빙결·번개를 막고 쓴 사람에게 되돌림, 6턴 쉼', () => {
+  // 훼방
+  let g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'jinx', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.useAbility('a', 'jinx');
+  assert.ok(g.jinxed.has('a') && !g.jinxed.has('b'), '훼방이 a에게 되돌아감');
+  assert.equal(g.augOf('b', 'reflect').lastFired, 0, '반사 발동 후 쉼');
+  // 쉬는 동안엔 반사 안 됨
+  g.augOf('a', 'jinx').charges = 1;
+  g.jinxed.clear();
+  g.useAbility('a', 'jinx');
+  assert.ok(g.jinxed.has('b'));
+  // 번개
+  g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'lightning', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.pieces.b[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.useAbility('a', 'lightning');
+  assert.equal(g.pieces.b[0].pos, 9, '내 말은 무사');
+  assert.equal(g.pieces.a[0].pos, HOME, '쓴 사람 말이 처음으로');
+  // 빙결
+  g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'freeze', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.pieces.b[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.useAbility('a', 'freeze');
+  assert.equal(g.pieces.b[0].stuck ?? 0, 0);
+  assert.equal(g.pieces.a[0].stuck, 2, '쓴 사람 말이 다음 차례까지 얼어붙음');
+});
+
+test('반사: 돌풍·함정술사도 되돌림', () => {
+  let g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'gust', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(3, [1, 2, 3]);
+  g.pieces.b[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.useAbility('a', 'gust');
+  assert.equal(g.pieces.b[0].pos, 9);
+  assert.equal(g.pieces.a[0].pos, 1, '쓴 사람 말이 2칸 뒤로');
+  g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'trapper', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.pieces.b[0] = piece(12, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  g.useAbility('a', 'trapper');
+  const traps = Object.keys(g.trapBy).map(Number);
+  assert.equal(traps.length, 2, '두 배: 구덩이 2개');
+  for (const t of traps) {
+    assert.ok([8, 9, 10].includes(t), '쓴 사람 말 앞에 구덩이');
+    assert.equal(g.trapBy[t], 'b', '반사한 편 것이라 b는 안 걸림');
+  }
+});
+
+test('반사(두 배): 훼방 두 번, 빙결 두 묶음, 돌풍 4칸', () => {
+  // 훼방: 쓴 사람의 다음 두 번 던지기가 줄어듦
+  let g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'jinx', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.useAbility('a', 'jinx');
+  g.phase = 'throw';
+  g.throw('a', 3);
+  assert.equal(g.pending.at(-1), 1, '첫 번째 줄어듦');
+  g.phase = 'throw';
+  g.throw('a', 3);
+  assert.equal(g.pending.at(-1), 1, '두 번째도 줄어듦');
+  g.phase = 'throw';
+  g.throw('a', 3);
+  assert.equal(g.pending.at(-1), 3, '세 번째는 그대로');
+  // 빙결: 쓴 편 말 두 묶음이 얼어붙음
+  g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'freeze', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.pieces.a[1] = piece(3, [1, 2, 3]);
+  g.pieces.b[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.useAbility('a', 'freeze');
+  assert.equal(g.pieces.a[0].stuck, 2);
+  assert.equal(g.pieces.a[1].stuck, 2);
+  // 돌풍: 쓴 편 말이 4칸 뒤로
+  g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'gust', { charges: 1 });
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.pieces.b[0] = piece(12, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  g.useAbility('a', 'gust');
+  assert.equal(g.pieces.a[0].pos, 3, '7 → 3 (4칸 뒤로)');
+});
+
+test('반사: 상대가 깐 함정을 밟으면 무시하고 깐 편에게 두 배로', () => {
+  // 구덩이: 내 말은 그 칸에 그대로, 깐 편 말이 4칸 뒤로
+  let g = plainAugGame();
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.addTrap(3, 'pit', 'a');
+  give(g, 3);
+  g.move('b', 0, HOME);
+  assert.equal(g.pieces.b[0].pos, 3, '함정 무시');
+  assert.ok(g.lastMove.tile.reflected);
+  assert.equal(g.pieces.a[0].pos, 5, '깐 편 말 9 → 5');
+  assert.deepEqual(g.trapBy, {}, '함정은 사라짐');
+  assert.equal(g.augOf('b', 'reflect').lastFired, 0, '반사 쉼 시작');
+  // 끈끈이: 깐 편 말이 두 차례 묶임
+  g = plainAugGame();
+  giveAug(g, 'b', 'reflect');
+  g.pieces.a[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.addTrap(3, 'sticky', 'a');
+  give(g, 3);
+  g.move('b', 0, HOME);
+  assert.equal(g.pieces.b[0].stuck ?? 0, 0, '내 말은 안 묶임');
+  assert.equal(g.pieces.a[0].stuck, 2);
+  // 기본 함정(아무도 안 깐 것)은 반사 안 됨
+  g = plainAugGame();
+  giveAug(g, 'b', 'reflect');
+  g.tiles[3] = 'pit';
+  give(g, 3);
+  g.move('b', 0, HOME);
+  assert.equal(g.pieces.b[0].pos, 1, '기본 구덩이엔 그대로 빠짐');
+  assert.ok(g.ready('b', 'reflect'), '반사는 아껴 둠');
+});
+
+test('역전의 발판: 앞선 편이 있을 때만 걸·윷·모 +2', () => {
+  const g = plainAugGame();
+  giveAug(g, 'b', 'underdog');
+  // 처음엔 동점 → 효과 없음
+  give(g, 3);
+  assert.equal(g.legalMoves().find((m) => m.from === HOME).dest, 3);
+  g.pieces.a[0] = piece(8, [1, 2, 3, 4, 5, 6, 7, 8]); // a가 앞섬 → b가 꼴찌
+  assert.equal(g.isBehind('b'), true);
+  assert.equal(g.legalMoves().find((m) => m.from === HOME).dest, 5, '걸이 5칸');
+  give(g, 2);
+  assert.equal(g.legalMoves().find((m) => m.from === HOME).dest, 2, '개는 그대로');
+  give(g, 1);
+  assert.equal(g.legalMoves().find((m) => m.from === HOME).dest, 1, '도는 그대로');
+  give(g, 3);
+  g.pieces.b[1] = piece(12, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); // b가 앞서면 쉼
+  assert.equal(g.isBehind('b'), false);
+  assert.equal(g.legalMoves().find((m) => m.from === HOME).dest, 3);
+  g.pieces.b[1] = piece(HOME);
+  assert.equal(g.toJSON().aug.b.find((x) => x.id === 'underdog').active, true);
+});
+
+test('적금: 넣고 내 차례마다 한 단계씩 불어나며(최대 모), 넣은 차례엔 못 꺼내고 나중에 꺼내 씀', () => {
+  const g = plainAugGame();
+  giveAug(g, 'b', 'savings');
+  give(g, 1, 3); // 도·걸
+  assert.equal(g.canUse('b', 'savings'), true);
+  g.useAbility('b', 'savings', 0); // 도를 넣음 → 바로 개
+  const s = g.augOf('b', 'savings');
+  assert.equal(s.bank, 2);
+  assert.deepEqual(g.pending, [3]);
+  assert.equal(g.canUse('b', 'savings'), false, '넣은 차례에는 못 꺼냄');
+  // 내 차례 한 번 → 걸로 불어남
+  g.turn = g.rotation.indexOf('b');
+  g.startTurn();
+  assert.equal(s.bank, 3);
+  for (let i = 0; i < 6; i++) {
+    g.turn = g.rotation.indexOf('b');
+    g.startTurn();
+  }
+  assert.equal(s.bank, 5, '최대 모');
+  give(g, 2);
+  g.useAbility('b', 'savings', 'out');
+  assert.deepEqual(g.pending, [2, 5]);
+  assert.equal(g.phase, 'move', '꺼낸 모로 한 번 더 던지지는 않음');
+  assert.equal(s.bank, null);
+  assert.equal(g.augOf('b', 'savings').charges, 0, '약탈 대상(충전)이 아님');
+});
+
+test('바리케이드: 상대 말은 벽을 넘지 못하고 멈추며, 세운 편 다음 차례에 사라짐', () => {
+  const g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'barricade', { charges: 1 });
+  g.pieces.a[0] = piece(6, [1, 2, 3, 4, 5, 6]);
+  g.pieces.b[0] = piece(3, [1, 2, 3]);
+  assert.equal(g.barricadeCandidates()[0].node, 5);
+  assert.ok(g.barricadeCandidates()[0].threat > 0, 'b가 3칸 뒤에서 노림');
+  g.useAbility('a', 'barricade');
+  assert.deepEqual(g.toJSON().walls, { 5: { side: 'a' } });
+  // b 차례: 걸이면 3→6 잡기였지만 벽(5)에 막힘
+  g.turn = g.rotation.indexOf('b');
+  give(g, 3);
+  const m = g.legalMoves().find((x) => x.from === 3);
+  assert.equal(m.dest, 5);
+  assert.equal(m.captures, 0);
+  g.move('b', 0, 3);
+  assert.equal(g.pieces.a[0].pos, 6, '잡히지 않음');
+  assert.equal(g.pieces.b[0].pos, 5);
+  // 세운 편(a) 차례가 오면 벽이 사라짐
+  g.turn = g.rotation.indexOf('a');
+  g.startTurn();
+  assert.deepEqual(g.walls, {});
+});
+
+test('보급: 내 말 앞에 나만 밟는 순풍 칸, 상대는 그냥 지나가고 3턴 뒤 사라짐', () => {
+  const g = plainAugGame();
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'supply', { charges: 1 });
+  g.turnsOf.a = 4;
+  g.pieces.a[0] = piece(6, [1, 2, 3, 4, 5, 6]);
+  for (const p of g.pieces.a.slice(1)) Object.assign(p, { pos: DONE, trail: [] }); // 대기 말 없음 → 6번 말 앞만 후보
+  g.pieces.b[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]); // 앞칸 막기
+  g.pieces.b[1] = piece(HOME);
+  g.rng = () => 0.1; // 순풍 칸이 나오게
+  g.useAbility('a', 'supply');
+  const nodes = Object.keys(g.supplyBy).map(Number);
+  assert.equal(nodes.length, 1);
+  const node = nodes[0];
+  assert.equal(g.tiles[node], 'wind');
+  assert.equal(g.tileFor(node, 'b'), null, '상대에게는 빈칸');
+  assert.equal(g.tileFor(node, 'a'), 'wind');
+  // a가 밟으면 순풍을 타고, 칸은 다시 깔리지 않고 사라짐
+  give(g, node - 6);
+  g.move('a', 0, 6);
+  assert.equal(g.pieces.a[0].pos, node + 2);
+  assert.equal(g.tiles[node], undefined);
+  assert.equal(Object.keys(g.tiles).length, 0);
+  // 기한: 3턴 지나면 사라짐
+  g.augOf('a', 'supply').charges = 1;
+  g.turn = g.rotation.indexOf('a');
+  g.phase = 'throw';
+  g.useAbility('a', 'supply');
+  assert.equal(Object.keys(g.supplyBy).length, 1);
+  for (let i = 0; i < 3; i++) {
+    g.turn = g.rotation.indexOf('a');
+    g.startTurn();
+  }
+  assert.equal(Object.keys(g.supplyBy).length, 0);
+  assert.equal(Object.keys(g.tiles).length, 0);
+});
+
+test('끈질김: 잡히면 처음 대신 3칸 뒤로, 2턴 쉼 / 뒤가 막히면 더 뒤로', () => {
+  const g = plainAugGame();
+  giveAug(g, 'a', 'tenacity');
+  g.pieces.a[0] = piece(9, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  g.pieces.b[0] = piece(7, [1, 2, 3, 4, 5, 6, 7]);
+  g.pieces.b[1] = piece(6, [1, 2, 3, 4, 5, 6]); // 3칸 뒤(6)에 상대 말 → 5로
+  give(g, 2);
+  g.move('b', 0, 7);
+  assert.equal(g.pieces.a[0].pos, 5);
+  assert.deepEqual(g.pieces.a[0].trail, [1, 2, 3, 4, 5]);
+  assert.equal(g.pieces.b[0].pos, 9);
+  assert.equal(g.phase, 'throw', '잡았으니 한 번 더');
+  // 쉬는 중에는 처음으로
+  g.pieces.a[1] = piece(11, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  give(g, 2);
+  g.move('b', 0, 9);
+  assert.equal(g.pieces.a[1].pos, HOME);
+});
+
+test('새 증강이 섞인 증강전도 끝까지 진행됨 (개인전 3명·팀전)', () => {
+  const NEW = ['reflect', 'underdog', 'savings', 'barricade', 'supply', 'tenacity'];
+  for (let k = 0; k < 120; k++) {
+    const team = k % 2 === 1;
+    const ps = team
+      ? [{ id: 'r1', name: 'R1', side: 't0' }, { id: 'b1', name: 'B1', side: 't1' }, { id: 'r2', name: 'R2', side: 't0' }, { id: 'b2', name: 'B2', side: 't1' }]
+      : ['a', 'b', 'c'].map((id) => ({ id, name: id }));
+    const g = new Game(ps, 4, { augments: true, untilLast: k % 3 === 0, teamMode: team });
+    for (const p of g.order) g.pick(p, g.offers[p][0]);
+    g.order.forEach((p, i) => giveAug(g, p, NEW[(k + i) % NEW.length], { charges: 1 }));
+    let steps = 0;
+    while (g.phase !== 'over' && steps++ < 30000) g.autoStep();
+    assert.equal(g.phase, 'over', `${k}번째 판이 끝나지 않음`);
+  }
+});
+
+test('번개·빙결·훼방: 상대 편이 하나뿐인 판(1:1)에선 충전이 2턴 늦음, 3인전은 그대로', () => {
+  const g = plainAugGame();
+  for (const [id, every] of [['lightning', 11], ['freeze', 4], ['jinx', 4]]) assert.equal(g.everyOf(AUGMENTS.find((d) => d.id === id)), every);
+  const g3 = new Game(['a', 'b', 'c'].map((id) => ({ id, name: id })), 4, { augments: true });
+  for (const [id, every] of [['lightning', 5], ['freeze', 2], ['jinx', 2]]) assert.equal(g3.everyOf(AUGMENTS.find((d) => d.id === id)), every);
+  // 실제 충전도 늦게
+  g.turn = g.rotation.indexOf('a');
+  giveAug(g, 'a', 'freeze');
+  for (let i = 0; i < 2; i++) { g.turn = g.rotation.indexOf('a'); g.startTurn(); }
+  assert.equal(g.augOf('a', 'freeze').charges, 0);
+  for (let i = 0; i < 2; i++) { g.turn = g.rotation.indexOf('a'); g.startTurn(); }
+  assert.equal(g.augOf('a', 'freeze').charges, 1);
+  assert.equal(g.toJSON().aug.a.find((x) => x.id === 'freeze').every, 4);
 });
