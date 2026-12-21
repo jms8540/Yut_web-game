@@ -31,7 +31,10 @@
       <button id="btn-create" class="btn primary">새 판 만들기</button>
       <div class="divider"><span>또는</span></div>
       <div class="join-row">
-        <input id="code" maxlength="4" placeholder="방 번호" autocomplete="off" />
+        <div class="code-wrap">
+          <input id="code" maxlength="4" placeholder="방 번호" autocomplete="off" />
+          <button id="code-clear" class="code-clear hidden" type="button" aria-label="방 번호 지우기">✕</button>
+        </div>
         <button id="btn-join" class="btn">들어가기</button>
       </div>
     </div>

@@ -27,10 +27,10 @@
   // ---------- 공통 ----------
   function show(id) {
     for (const s of document.querySelectorAll('.screen')) s.classList.toggle('hidden', s.id !== id);
-    // 증강 도감 버튼은 증강전 방/판에서만
-    const augOn = !!(room && (room.game ? room.game.augMode : room.augment));
-    $('#btn-help').classList.toggle('hidden', !augOn);
-    if (!augOn) $('#help').classList.add('hidden');
+    // 증강 도감 버튼은 홈·대기실에선 항상, 일반전 판이 시작되면 숨김
+    const hideHelp = !!(room?.game && !room.game.augMode);
+    $('#btn-help').classList.toggle('hidden', hideHelp);
+    if (hideHelp) $('#help').classList.add('hidden');
   }
   let toastTimer;
   function toast(msg) {
@@ -63,6 +63,13 @@
   nameInput.value = localStorage.getItem('yut_name') || '';
   const urlCode = new URLSearchParams(location.search).get('room');
   if (urlCode) $('#code').value = urlCode.toUpperCase();
+  // 방 번호 칸의 ✕: 누르면 한 번에 지움 (글자가 있을 때만 보임)
+  const codeInput = $('#code');
+  const codeClear = $('#code-clear');
+  const syncCodeClear = () => codeClear.classList.toggle('hidden', !codeInput.value);
+  codeInput.addEventListener('input', syncCodeClear);
+  codeClear.onclick = () => { codeInput.value = ''; syncCodeClear(); codeInput.focus(); };
+  syncCodeClear();
 
   function getName() {
     const n = nameInput.value.trim();

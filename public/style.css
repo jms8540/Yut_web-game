@@ -199,7 +199,15 @@ input:focus { background: var(--surface); border-color: var(--ink); box-shadow: 
 .divider { display: flex; align-items: center; gap: 0.8rem; color: var(--placeholder); font-size: 0.82rem; }
 .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .join-row { display: flex; gap: 0.6rem; }
-.join-row input { flex: 1; text-transform: uppercase; letter-spacing: 0.35em; font-weight: 800; text-align: center; }
+.code-wrap { position: relative; flex: 1; min-width: 0; }
+.code-clear {
+  position: absolute; right: 0.5rem; top: 50%; transform: translateY(-50%);
+  width: 1.7rem; height: 1.7rem; border: 0; border-radius: 50%; padding: 0; cursor: pointer;
+  font: inherit; font-size: 0.85rem; font-weight: 800; line-height: 1;
+  background: var(--surface-2); color: var(--ink-soft);
+}
+.code-clear:hover { color: var(--ink); }
+.join-row input { width: 100%; padding-left: 2.2rem; padding-right: 2.2rem; text-transform: uppercase; letter-spacing: 0.35em; font-weight: 800; text-align: center; }
 
 /* 대기실 */
 .room-head { display: flex; justify-content: space-between; align-items: flex-end; }
