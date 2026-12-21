@@ -27,6 +27,10 @@
   // ---------- 공통 ----------
   function show(id) {
     for (const s of document.querySelectorAll('.screen')) s.classList.toggle('hidden', s.id !== id);
+    // 증강 도감 버튼은 증강전 방/판에서만
+    const augOn = !!(room && (room.game ? room.game.augMode : room.augment));
+    $('#btn-help').classList.toggle('hidden', !augOn);
+    if (!augOn) $('#help').classList.add('hidden');
   }
   let toastTimer;
   function toast(msg) {
@@ -1061,7 +1065,16 @@
       swipeTabs.forEach((t, i) => t.classList.toggle('on', i === 0));
     }
     augShown = shown;
+    syncChatDock();
   }
+  /** 모바일에서 증강 상자가 있을 때 채팅 쪽을 보고 있으면 입력창을 화면 아래에 고정 */
+  function syncChatDock() {
+    const dock = getComputedStyle(swipe).display === 'flex'
+      && !$('#my-aug').classList.contains('hidden')
+      && swipePage() === 1;
+    swipe.classList.toggle('chat-fixed', dock);
+  }
+  window.addEventListener('resize', syncChatDock);
   /** 지금 채팅 쪽을 보고 있는지 (넓은 화면이거나 증강이 없으면 항상 보이는 셈) */
   const chatVisible = () => {
     if (getComputedStyle(swipe).display !== 'flex' || $('#my-aug').classList.contains('hidden')) return true;
@@ -1076,6 +1089,7 @@
   swipe.addEventListener('scroll', () => {
     const page = swipePage();
     swipeTabs.forEach((t, i) => t.classList.toggle('on', i === page));
+    syncChatDock();
     if (page === 1) noteUnread();
   }, { passive: true });
   for (const t of swipeTabs) {
