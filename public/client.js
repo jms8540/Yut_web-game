@@ -454,6 +454,39 @@
       }
       box.appendChild(card);
     }
+    renderMini(g, legal);
+  }
+
+  /** 모바일: 판 밑 작은 현황 — 편마다 색 점 + 아직 못 나간 말 수. 내 편은 대기 말을 눌러 내보낼 수도 있음 */
+  function renderMini(g, legal) {
+    const box = $('#mini-status');
+    box.innerHTML = '';
+    const mySide = g.sideOf[me];
+    const forfeited = g.forfeited || [];
+    for (const sid of g.sides) {
+      const ps = g.pieces[sid];
+      const done = ps.filter((x) => x === DONE).length;
+      const home = ps.filter((x) => x === HOME).length;
+      const ranked = (g.ranking || []).includes(sid) || forfeited.includes(sid);
+      const chip = document.createElement('span');
+      chip.className = 'ms' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '') + (ranked ? ' ranked' : '');
+      chip.style.setProperty('--c', COLOR[g.sideColors[sid]]);
+      chip.title = g.sideNames[sid] || '';
+      chip.innerHTML = `<i></i><b>${ps.length - done}</b>`;
+      if (sid === mySide && home > 0) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ms-home';
+        b.textContent = `대기 ${home}`;
+        if (legal.some((m) => m.from === HOME)) {
+          b.classList.add('movable');
+          if (selFrom === HOME) b.classList.add('selected');
+          b.onclick = () => pick(HOME);
+        } else b.disabled = true;
+        chip.appendChild(b);
+      }
+      box.appendChild(chip);
+    }
   }
 
   function renderThrow(g, myTurn) {
@@ -1057,36 +1090,43 @@
     }
     if (nearBottom) feed.scrollTop = feed.scrollHeight;
   }
-  // ---------- 모바일: 증강 ↔ 채팅 넘겨 보기 ----------
+  // ---------- 모바일: 던지기 · 플레이어 · 증강 · 채팅 넘겨 보기 ----------
   const swipe = $('#swipe');
   const swipeTabs = [...document.querySelectorAll('.swipe-tab')];
+  const paneOf = (t) => $(t.dataset.target);
   const unreadDot = $('.swipe-tab .unread');
   let seenChatT = 0; // 채팅 쪽을 마지막으로 봤을 때까지의 가장 늦은 글 시각
-  let augShown = false;
-  const swipePage = () => Math.round(swipe.scrollLeft / Math.max(1, swipe.clientWidth));
-  /** 증강 상자가 새로 생기면 증강 쪽부터 보여 준다 */
-  function syncSwipe() {
-    const shown = !$('#my-aug').classList.contains('hidden');
-    if (shown && !augShown) {
-      swipe.scrollLeft = 0;
-      swipeTabs.forEach((t, i) => t.classList.toggle('on', i === 0));
+  const isMobileSwipe = () => getComputedStyle(swipe).display === 'flex';
+  /** 지금 가장 많이 보이는(왼쪽에 붙은) 칸 */
+  function activePane() {
+    const left = swipe.getBoundingClientRect().left;
+    let best = null;
+    for (const t of swipeTabs) {
+      const p = paneOf(t);
+      if (p.classList.contains('hidden')) continue;
+      const d = Math.abs(p.getBoundingClientRect().left - left);
+      if (!best || d < best.d) best = { t, p, d };
     }
-    augShown = shown;
-    syncChatDock();
+    return best;
   }
-  /** 모바일에서 증강 상자가 있을 때 채팅 쪽을 보고 있으면 입력창을 화면 아래에 고정 */
-  function syncChatDock() {
-    const dock = getComputedStyle(swipe).display === 'flex'
-      && !$('#my-aug').classList.contains('hidden')
-      && swipePage() === 1;
-    swipe.classList.toggle('chat-fixed', dock);
+  /** 탭을 누르거나 자동으로 옮길 땐 중간 칸을 훑지 않고 바로 그 칸으로 (손으로 미는 건 그대로 한 칸씩) */
+  function goPane(sel, smooth = false) {
+    const p = $(sel);
+    if (!p || p.classList.contains('hidden') || !isMobileSwipe()) return;
+    swipe.scrollTo({ left: p.offsetLeft - 4, behavior: smooth ? 'smooth' : 'auto' });
   }
-  window.addEventListener('resize', syncChatDock);
-  /** 지금 채팅 쪽을 보고 있는지 (넓은 화면이거나 증강이 없으면 항상 보이는 셈) */
-  const chatVisible = () => {
-    if (getComputedStyle(swipe).display !== 'flex' || $('#my-aug').classList.contains('hidden')) return true;
-    return swipePage() === 1;
-  };
+  function syncTabs() {
+    const a = activePane();
+    for (const t of swipeTabs) {
+      t.classList.toggle('hidden', paneOf(t).classList.contains('hidden')); // 증강이 없으면 증강 탭도 없음
+      t.classList.toggle('on', !!a && a.t === t);
+    }
+    // 플레이어 칸을 보고 있으면 작은 현황은 숨김(자리는 그대로 둬서 화면이 안 출렁이게)
+    $('#mini-status').classList.toggle('off', !!a && a.p === $('#players'));
+  }
+  function syncSwipe() { syncTabs(); }
+  /** 지금 채팅 쪽을 보고 있는지 (넓은 화면이면 항상 보이는 셈) */
+  const chatVisible = () => !isMobileSwipe() || activePane()?.p === $('.game-feed');
   function noteUnread() {
     const chat = room?.chat || [];
     if (chatVisible()) seenChatT = chat.reduce((m, c) => Math.max(m, c.t), seenChatT);
@@ -1094,14 +1134,11 @@
     unreadDot.classList.toggle('hidden', !fresh);
   }
   swipe.addEventListener('scroll', () => {
-    const page = swipePage();
-    swipeTabs.forEach((t, i) => t.classList.toggle('on', i === page));
-    syncChatDock();
-    if (page === 1) noteUnread();
+    syncTabs();
+    noteUnread();
   }, { passive: true });
-  for (const t of swipeTabs) {
-    t.onclick = () => swipe.scrollTo({ left: Number(t.dataset.page) * swipe.clientWidth, behavior: 'smooth' });
-  }
+  window.addEventListener('resize', syncTabs);
+  for (const t of swipeTabs) t.onclick = () => goPane(t.dataset.target);
 
   for (const [form, input] of [['#chat-form', '#chat-input'], ['#room-chat-form', '#room-chat-input']]) {
     $(form).addEventListener('submit', (e) => {

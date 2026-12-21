@@ -96,16 +96,26 @@
         <!-- 아래쪽 던지기 버튼이 화면 밖으로 밀려났을 때(모바일) 판 가운데에 띄우는 버튼 -->
         <button id="btn-throw-float" class="btn throw-float hidden" type="button">🎲 윷 던지기</button>
       </div>
+      <!-- 모바일: 플레이어 칸을 안 보고 있을 때 판 밑에 작게 보여 주는 말 현황 -->
+      <div id="mini-status" class="mini-status"></div>
       <aside class="side">
-        <div id="players" class="players"></div>
-
-        <!-- 넓은 화면: 그대로 세로로 / 모바일: 증강 ↔ 채팅을 옆으로 넘겨 본다 -->
+        <!-- 넓은 화면: 세로로 쭉 / 모바일: 던지기·플레이어·증강·채팅을 옆으로 넘겨 본다 -->
         <div class="swipe-wrap">
           <div class="swipe-tabs" role="tablist">
-            <button type="button" class="swipe-tab on" data-page="0">✨ 내 증강</button>
-            <button type="button" class="swipe-tab" data-page="1">💬 채팅<i class="unread hidden"></i></button>
+            <button type="button" class="swipe-tab on" data-target=".throw-box">🎲 던지기</button>
+            <button type="button" class="swipe-tab" data-target="#players">👥 플레이어</button>
+            <button type="button" class="swipe-tab" data-target="#my-aug">✨ 증강</button>
+            <button type="button" class="swipe-tab" data-target=".game-feed">💬 채팅<i class="unread hidden"></i></button>
           </div>
           <div id="swipe" class="swipe">
+            <div class="throw-box">
+              <div id="sticks" class="sticks"></div>
+              <div id="timer" class="timer hidden"><div class="timer-bar"></div><span class="timer-t"></span></div>
+              <div id="turn-msg" class="turn-msg"></div>
+              <div id="pending" class="pending"></div>
+              <button id="btn-throw" class="btn primary big">윷 던지기</button>
+            </div>
+            <div id="players" class="players"></div>
             <div id="my-aug" class="my-aug hidden"></div>
             <div class="feed-box game-feed">
               <div id="feed" class="feed"></div>
@@ -115,14 +125,6 @@
               </form>
             </div>
           </div>
-        </div>
-
-        <div class="throw-box">
-          <div id="sticks" class="sticks"></div>
-          <div id="timer" class="timer hidden"><div class="timer-bar"></div><span class="timer-t"></span></div>
-          <div id="turn-msg" class="turn-msg"></div>
-          <div id="pending" class="pending"></div>
-          <button id="btn-throw" class="btn primary big">윷 던지기</button>
         </div>
         <button id="btn-quit" class="btn ghost small quit">판에서 나가기</button>
       </aside>
