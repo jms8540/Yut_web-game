@@ -457,7 +457,7 @@
     renderMini(g, legal);
   }
 
-  /** 모바일: 판 밑 작은 현황 — 편마다 색 점 + 아직 못 나간 말 수. 내 편은 대기 말을 눌러 내보낼 수도 있음 */
+  /** 모바일: 판 밑 작은 현황 — 편마다 색 점 + 아직 못 나간 말 수(다 나갔으면 ✓, 기권이면 🚪). 내 편은 대기 말을 눌러 내보낼 수도 있음 */
   function renderMini(g, legal) {
     const box = $('#mini-status');
     box.innerHTML = '';
@@ -467,13 +467,14 @@
       const ps = g.pieces[sid];
       const done = ps.filter((x) => x === DONE).length;
       const home = ps.filter((x) => x === HOME).length;
-      const ranked = (g.ranking || []).includes(sid) || forfeited.includes(sid);
+      const gaveUp = forfeited.includes(sid);
+      const out = gaveUp || done === ps.length;
       const chip = document.createElement('span');
-      chip.className = 'ms' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '') + (ranked ? ' ranked' : '');
+      chip.className = 'ms' + (g.side === sid && g.phase !== 'over' ? ' turn' : '') + (sid === mySide ? ' me' : '') + (out ? ' ranked' : '');
       chip.style.setProperty('--c', COLOR[g.sideColors[sid]]);
       chip.title = g.sideNames[sid] || '';
-      chip.innerHTML = `<i></i><b>${ps.length - done}</b>`;
-      if (sid === mySide && home > 0) {
+      chip.innerHTML = `<i></i>${sid === mySide ? '<span>나</span>' : ''}<b>${gaveUp ? '🚪' : out ? '✓' : ps.length - done}</b>`;
+      if (sid === mySide && home > 0 && !gaveUp) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'ms-home';
