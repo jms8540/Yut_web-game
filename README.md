@@ -11,7 +11,7 @@ npm run dev        # 파일 수정 시 자동 재시작
 npm test           # 규칙 테스트
 ```
 
-**접속링크:** `https://yut-web-game.onrender.com/`
+**접속링크:** `https://yut-web-game.onrender.com/`     
 같은 와이파이의 친구는 `http://<내 PC IP>:3000` 으로 접속하면 됩니다. 포트는 `PORT` 환경변수로 바꿀 수 있습니다.
 
 ## 노는 법
